@@ -62,7 +62,7 @@ pub fn pick_project(cancelled: || -> bool) -> Option<str> needs { std.sys.Proces
 
 /// Membuka jendela untuk `start`, atau untuk proyek terakhir jika kosong. Tanpa proyek sama sekali,
 /// jendela dimulai dari chat biasa.
-pub fn run_gui(start: Option<str>) -> u8 needs { ui.WindowHost, Frame, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+pub fn run_gui(start: Option<str>) -> u8 needs { ui.WindowHost, Frame, Paint, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     let home = std.sys.Env.var_non_empty("HOME") ?? "."
     adopt_data(home)?
     let data = data_dir(home)

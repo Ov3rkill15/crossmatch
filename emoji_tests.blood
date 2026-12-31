@@ -1,0 +1,30 @@
+namespace crossmatch
+
+priv fn emojis(text: str) -> Vec<str> { [ p.text.clone() for p in pieces(text) if p.emoji ] }
+
+test "emoji dipisahkan dari tulisan dan gabungannya tetap utuh" {
+    assert pieces("halo") == [Piece { text: "halo", emoji: false }]
+    assert pieces("") == []
+    assert pieces("Selesai ✅ ya") == [Piece { text: "Selesai ", emoji: false }, Piece { text: "✅", emoji: true }, Piece { text: " ya", emoji: false }]
+    assert emojis("👨‍👩‍👧👍🏽🇮🇩1️⃣⚠️") == ["👨‍👩‍👧", "👍🏽", "🇮🇩", "1️⃣", "⚠️"]
+    // Tanda yang memang tulisan tidak ikut diganti.
+    assert emojis("a → b, é, ⚠ ✓ © 5 — 日本").is_empty()
+}
+
+test "isi teks tidak berubah setelah dipisah" {
+    let text = "Baris 🎉 satu\n🇮🇩🇲 dua ‍ tiga️"
+    assert std.text.join([ p.text.clone() for p in pieces(text) ], "") == text
+}
+
+test "baris dengan emoji dilipat di spasi" {
+    let lines = fold(pieces("satu ✅ dua tiga\nempat"), 10.0, 2.0, { t => std.text.char_count(t).to_f32() })
+    let seen: Vec<str> = [ std.text.join([ p.text.clone() for p in l ], "") for l in lines ]
+    assert seen == ["satu ✅ ", "dua tiga", "empat"]
+    let long = fold(pieces("✅abcdefgh"), 4.0, 2.0, { t => std.text.char_count(t).to_f32() })
+    assert long.len() == 3
+}
+
+test "bendera yang tidak bisa digambar menjadi kode negara" {
+    assert flag_code("🇮🇩") == "ID"
+    assert flag_code("🎉") == "🎉"
+}

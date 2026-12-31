@@ -3,7 +3,7 @@ namespace crossmatch
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random } {
     try {
-        provide { std.tasks.PoolTasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, ui.WindowHost, Frame } { command(std.os.args())? }
+        provide { std.tasks.PoolTasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, ui.WindowHost, Frame, Paint } { command(std.os.args())? }
     } catch {
         std.sys.IoError { path, .. } => {
             std.sys.Stdio.eprintln("gagal menjalankan atau membaca: $path")
@@ -20,7 +20,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
     }
 }
 
-priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random, std.sys.Env, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, ui.WindowHost, Frame } fails { std.sys.IoError, GitError, sql.Error } {
+priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random, std.sys.Env, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, ui.WindowHost, Frame, Paint } fails { std.sys.IoError, GitError, sql.Error } {
     if args.len() == 4 && args[0] == "ask" {
         let .Some(agent) = parse_agent(args[1]) else { return usage() }
         let .Some(limit) = parse_limit(args[2]) else { return usage() }

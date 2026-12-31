@@ -82,6 +82,8 @@ pub struct Pane {
     framed: bool,
     maximized: bool,
     faces: Faces,
+    /// Gambar emoji yang sudah dibuat; kosong berarti tidak bisa digambar.
+    art: Map<str, ui.ImageId>,
     now: i64,
     /// Selisih waktu setempat dari UTC dalam detik.
     zone: i64,
@@ -91,7 +93,7 @@ pub struct Pane {
 
 /// Jendela kosong untuk `repo`.
 pub fn new_pane(repo: str) -> Pane {
-    Pane { draft: new_draft(), hushed: false, query: .None, tab: .Changes, picking: .None, merged: true, editing: .None, older: false, map: MapView {}, board: empty_board(repo), framed: false, maximized: false, faces: Faces {}, now: 0, zone: 0, step: 0 }
+    Pane { draft: new_draft(), hushed: false, query: .None, tab: .Changes, picking: .None, merged: true, editing: .None, older: false, map: MapView {}, board: empty_board(repo), framed: false, maximized: false, faces: Faces {}, art: Map.new(), now: 0, zone: 0, step: 0 }
 }
 
 /// Menu di atas kotak pesan.
@@ -339,7 +341,7 @@ priv fn pick(mut s: Pane, index: u64) -> Vec<Todo> {
 
 /// Membuka jendela untuk `repo` sampai ditutup dan mengembalikan kode keluarnya. `data` adalah
 /// folder data Crossmatch.
-pub fn run_desk(data: str, repo: str) -> u8 needs { ui.WindowHost, Frame, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+pub fn run_desk(data: str, repo: str) -> u8 needs { ui.WindowHost, Frame, Paint, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     // Lingkungan hanya bisa dibaca di sini, bukan di pekerja.
     let queue = agent_queue()?
     let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
@@ -383,7 +385,7 @@ priv fn window_spec(visible: bool) -> ui.app.WindowSpec {
     ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 1280.0, h: 800.0 }, min: .Some(ui.Size { w: 960.0, h: 600.0 }), visible } }
 }
 
-priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: str, framed: bool, zone: i64) -> u8 needs { ui.WindowHost, Frame, std.sys.Signals, std.sys.Clock, std.sys.Fs } {
+priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: str, framed: bool, zone: i64) -> u8 needs { ui.WindowHost, Frame, Paint, std.sys.Signals, std.sys.Clock, std.sys.Fs } {
     let r = ui.app.Runner.open<ui.app.Main, Act>()
     defer r.close()
     let pane = new_pane(repo)
@@ -404,6 +406,7 @@ priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: s
             if last_message(b) != last_message(pane.board) { pane.older = false }
             if b.repo != pane.board.repo { pane.editing = .None }
             pane.board = b
+            if opened { let _ = load_emoji(mut pane.art, pane.board, r.window_handle(ui.app.MAIN)) }
             r.invalidate_all()
         }
         if pane.framed && (Frame.maximized() == 1) != pane.maximized {
@@ -428,6 +431,7 @@ priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: s
             for t in react(mut s, move act) { plan(mut cmds, t, mut todo) }
         })
         if !opened && !r.is_open(ui.app.MAIN) { return if more { 2 } else { 0 } }
+        if !opened && load_emoji(mut pane.art, pane.board, r.window_handle(ui.app.MAIN)) { r.invalidate_all() }
         if !opened && framed {
             pane.framed = Frame.strip() == 0
             r.invalidate_all()

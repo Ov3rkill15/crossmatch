@@ -3,8 +3,8 @@ Package {
     version: "0.1.0"
     entry: "crossmatch.main"
     ffi: Ffi {
-        symbols: ["crossmatch_frame_*"]
-        linux: Link { c_sources: ["native/bingkai.c"], c_flags: ["-std=c23"], libs: ["xcb"] }
+        symbols: ["crossmatch_frame_*", "crossmatch_emoji_*"]
+        linux: Link { c_sources: ["native/bingkai.c", "native/emoji.c"], c_flags: ["-std=c23", "-I/usr/include/freetype2", "-I/usr/include/harfbuzz"], libs: ["xcb", "optional=freetype", "optional=harfbuzz"] }
     }
     deps: [
         Dep { name: "sql", source: .Blood, caps: [.Clock] },

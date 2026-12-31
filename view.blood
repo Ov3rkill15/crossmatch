@@ -201,7 +201,7 @@ priv fn draw_chats(s: Pane, open: str, mut v: ui.View<Act>) {
             v.row(c.task, ui.Box { style, gap: 8.0, align: .Center }) { mut v =>
                 v.on_click(.Send { request: .Open { chat: .Some(c.task.clone()) } })
                 draw_dots(c.agents, mut v)
-                say(mut v, "title", short(c.title, room), 13.5, if c.task == open { f.semi } else { f.regular }, INK)
+                say_line(mut v, s.art, "title", short(c.title, room), 13.5, if c.task == open { f.semi } else { f.regular }, INK)
                 v.space()
                 say(mut v, "at", at, 12.5, f.regular, if clash { RED } else if c.active > 0 { GREEN } else { FAINT })
             }
@@ -240,6 +240,15 @@ pub fn short(text: str, max: u64) -> str {
         n += 1
     }
     "${out.trim()}…"
+}
+
+/// Lebar panel kanan. Saat meninjau, panelnya melebar supaya perubahan yang akan disetujui terbaca.
+priv fn dock_width(s: Pane) -> f32 { if reviewing(s) { 600.0 } else { 372.0 } }
+
+/// Lebar tulisan di percakapan: sisa jendela di antara kedua panel, tanpa jarak dan garis agent.
+priv fn talk_width(s: Pane, mut v: ui.View<Act>) -> f32 {
+    let main = v.width() - 20.0 - 236.0 - 20.0 - dock_width(s)
+    if s.merged { main - 40.0 - 45.0 } else { main / 3.0 - 24.0 - 45.0 }
 }
 
 priv fn draw_main(s: Pane, mut v: ui.View<Act>) {
@@ -359,7 +368,7 @@ priv fn draw_message(s: Pane, key: str, who: str, name: str, at: str, text: str,
         let pad = v.style(ui.Style { pad: ui.Insets { top: 5.0, bottom: 18.0 } })
         v.col("body", ui.Box { w: .Fill, gap: 3.0, style: pad }) { mut v =>
             head_line(s, name, at, mut v)
-            say_wrapped(mut v, "text", text, 14.5, s.faces.regular, INK)
+            say_full(mut v, s.art, "text", text, 14.5, s.faces.regular, INK, talk_width(s, mut v))
         }
     }
 }
@@ -408,9 +417,9 @@ priv fn draw_reply(s: Pane, r: Reply, mut v: ui.View<Act>) {
             for i in 0..parts.len() {
                 if parts[i].code {
                     let box = v.style(ui.Style { bg: .Some(WELL), border_w: 1.0, border: .Some(LINE), radius: 10.0, pad: ui.Insets.xy(12.0, 9.0) })
-                    v.col_ix(i, ui.Box { style: box }) { mut v => say_wrapped(mut v, "code", parts[i].text, 13.0, f.mono, INK) }
+                    v.col_ix(i, ui.Box { style: box }) { mut v => say_full(mut v, s.art, "code", parts[i].text, 13.0, f.mono, INK, talk_width(s, mut v) - 24.0) }
                 } else {
-                    say_wrapped(mut v, "p$i", parts[i].text, 14.5, f.regular, INK)
+                    say_full(mut v, s.art, "p$i", parts[i].text, 14.5, f.regular, INK, talk_width(s, mut v))
                 }
             }
             if !r.touched.is_empty() { draw_touched(s, r, mut v) }
@@ -443,7 +452,8 @@ priv fn draw_proposal(s: Pane, r: Reply, i: u64, mut v: ui.View<Act>) {
     v.row("note$i", ui.Box { style: box, align: .Center, gap: 10.0 }) { mut v =>
         v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
             say(mut v, "label", "Usulan untuk memori bersama", 12.5, f.regular, SOFT)
-            say_wrapped(mut v, "text", p.text, 14.0, f.regular, INK)
+            // Sisanya untuk tombol di kanan.
+            say_full(mut v, s.art, "text", p.text, 14.0, f.regular, INK, talk_width(s, mut v) - 220.0)
         }
         match p.kept {
             .None => {
@@ -593,8 +603,7 @@ priv fn draw_dock(s: Pane, mut v: ui.View<Act>) {
     let line = v.style(ui.Style { bg: .Some(LINE) })
     // Yang akan disetujui selalu terlihat, dan chat biasa tidak punya perubahan.
     let tab: Tab = if reviewing(s) { .Changes } else if s.board.plain && s.tab == .Changes { .Crew } else { s.tab }
-    // Saat meninjau, panelnya melebar supaya perubahan yang akan disetujui terbaca.
-    v.col("dock", ui.Box { w: .Fixed { pt: if reviewing(s) { 600.0 } else { 372.0 } }, h: .Fill, style: panel }) { mut v =>
+    v.col("dock", ui.Box { w: .Fixed { pt: dock_width(s) }, h: .Fill, style: panel }) { mut v =>
         v.spring_size()
         v.row("tabs", ui.Box { style: tabs, gap: 4.0 }) { mut v =>
             if !s.board.plain { segment(mut v, f, "t1", "Perubahan", tab == .Changes, .Panel { tab: .Changes }) }
@@ -649,7 +658,7 @@ priv fn draw_file(s: Pane, d: Detail, file: FileDiff, i: u64, mut v: ui.View<Act
     let f = s.faces
     let owner = ""
     for r in d.replies { if r.touched.any({ t => t.path == file.path }) { owner = r.turn.agent.clone() } }
-    v.col_rev("${d.task}/${file.path}$i", s.board.rev, ui.Box {}) { mut v =>
+    v.col_rev("${d.task}/${file.path}$i", s.board.rev * 1024 + s.art.len(), ui.Box {}) { mut v =>
         let box = v.style(ui.Style { bg: .Some(WELL), border_w: 1.0, border: .Some(LINE), radius: 11.0, clip_children: true })
         let head = v.style(ui.Style { pad: ui.Insets.xy(11.0, 8.0) })
         v.col("box", ui.Box { style: box }) { mut v =>
@@ -674,7 +683,7 @@ priv fn draw_file(s: Pane, d: Detail, file: FileDiff, i: u64, mut v: ui.View<Act
                 let at = if l.new > 0 { l.new } else { l.old }
                 v.row_ix(n, ui.Box { style, gap: 8.0 }) { mut v =>
                     v.text_box("n", if at > 0 { "$at" } else { "" }, .Fixed { pt: 34.0 }, .Hug, number)
-                    v.text_box("c", if plain { l.text.clone() } else { "$sign ${l.text}" }, .Fill, .Hug, if plain { note } else { code })
+                    if l.text.is_ascii() { v.text_box("c", if plain { l.text.clone() } else { "$sign ${l.text}" }, .Fill, .Hug, if plain { note } else { code }) } else { say_full(mut v, s.art, "c", if plain { l.text.clone() } else { "$sign ${l.text}" }, if plain { 12.0 } else { 12.5 }, f.mono, if plain { FAINT } else { INK }, dock_width(s) - 84.0) }
                 }
             }
         }
@@ -741,7 +750,7 @@ priv fn draw_notes(s: Pane, mut v: ui.View<Act>) {
                 let box = v.style(ui.Style { bg: .Some(WELL), hover_bg: .Some(ui.Color.from_rgb(0x1c070f, 0.7)), border_w: 1.0, border: .Some(LINE), radius: 11.0, pad: ui.Insets { left: 11.0, right: 5.0, top: 9.0, bottom: 4.0 }, animate: true })
                 v.col("n${n.id}", ui.Box { style: box, gap: 2.0 }) { mut v =>
                     v.on_click(.EditNote { id: n.id, text: n.text.clone() })
-                    say_wrapped(mut v, "text", n.text, 14.0, f.regular, INK)
+                    say_full(mut v, s.art, "text", n.text, 14.0, f.regular, INK, dock_width(s) - 42.0)
                     v.row("meta", ui.Box { align: .Center }) { mut v =>
                         say(mut v, "from", "Dari ${n.author}", 12.5, f.regular, FAINT)
                         v.space()
