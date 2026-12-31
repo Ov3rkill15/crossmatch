@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS outputs(task_id INTEGER PRIMARY KEY, text TEXT NOT NU
 CREATE TABLE IF NOT EXISTS turns(task_id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS changes(task_id INTEGER NOT NULL, path TEXT NOT NULL, added INTEGER NOT NULL, removed INTEGER NOT NULL, PRIMARY KEY(task_id, path));
 CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, text TEXT NOT NULL, author TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS decisions(task_id INTEGER NOT NULL, text TEXT NOT NULL, kept INTEGER NOT NULL, PRIMARY KEY(task_id, text))")?
+CREATE TABLE IF NOT EXISTS decisions(task_id INTEGER NOT NULL, text TEXT NOT NULL, kept INTEGER NOT NULL, PRIMARY KEY(task_id, text));
+CREATE TABLE IF NOT EXISTS models(task_id INTEGER PRIMARY KEY, model TEXT NOT NULL)")?
 }
 
 /// Mencatat `job` sebagai berjalan sejak `now` (detik Unix) dan mengembalikan id-nya.
@@ -69,16 +70,23 @@ pub struct Turn {
     started_at: i64,
     ended_at: Option<i64>,
     message: i64,
+    /// Kosong berarti bawaan CLI.
+    model: str,
 }
 
 /// Paling banyak `limit` giliran, dari yang terbaru. Tugas dari baris perintah ikut sebagai chat.
 pub fn recent_turns(limit: i64) -> Vec<Turn> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT t.id, t.task, t.agent, t.prompt, t.status, t.started_at, t.ended_at, COALESCE(m.message_id, t.id) AS message FROM tasks t LEFT JOIN turns m ON m.task_id = t.id ORDER BY t.id DESC LIMIT $limit".query_as<Turn>()?
+    sql"SELECT t.id, t.task, t.agent, t.prompt, t.status, t.started_at, t.ended_at, COALESCE(m.message_id, t.id) AS message, COALESCE(k.model, '') AS model FROM tasks t LEFT JOIN turns m ON m.task_id = t.id LEFT JOIN models k ON k.task_id = t.id ORDER BY t.id DESC LIMIT $limit".query_as<Turn>()?
 }
 
 /// Mencatat bahwa giliran `id` menjawab pesan `message`.
 pub fn record_turn(id: i64, message: i64) needs { sql.Db } fails { sql.Error } {
     let _ = sql"INSERT OR REPLACE INTO turns(task_id, message_id) VALUES($id, $message)".exec()?
+}
+
+/// Mencatat model pilihan pengguna untuk giliran `id`.
+pub fn record_model(id: i64, model: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT OR REPLACE INTO models(task_id, model) VALUES($id, $model)".exec()?
 }
 
 /// Mencatat berkas yang diubah giliran `id`.

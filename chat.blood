@@ -76,8 +76,9 @@ pub struct Said { who: str, text: str }
 priv const MAX_SAID: u64 = 4_000
 priv const MAX_HISTORY: u64 = 40_000
 
-/// Perintah lengkap untuk `agent`: peran, memori, percakapan, lalu tugasnya.
-pub fn chat_prompt(agent: Agent, notes: Vec<str>, history: Vec<Said>, text: str) -> str {
+/// Perintah lengkap untuk `agent`: peran, memori, percakapan, lalu tugasnya. `plain` berarti chat
+/// biasa tanpa folder proyek.
+pub fn chat_prompt(agent: Agent, plain: bool, notes: Vec<str>, history: Vec<Said>, text: str) -> str {
     let me = agent_label(agent_name(agent))
     let memory = if notes.is_empty() { "(kosong)" } else { std.text.join([ "- ${clip(n, 1_000)}" for n in notes ], "\n") }
     // Yang terbaru lebih penting, jadi yang dibuang adalah yang terlama.
@@ -93,8 +94,10 @@ pub fn chat_prompt(agent: Agent, notes: Vec<str>, history: Vec<Said>, text: str)
     }
     picked.reverse()
     let talk = if picked.is_empty() { "(belum ada)" } else { std.text.join(picked, "\n\n") }
+    let place = if plain { "Kamu ada di chat biasa bersama agent lain (Claude Code, Codex, Antigravity), bergiliran. Tidak ada proyek dan tidak ada berkas yang perlu dibaca atau diubah." } else { "Kamu bekerja di satu chat dan satu folder kerja bersama agent lain (Claude Code, Codex, Antigravity), bergiliran. Perubahan mereka sudah ada di folder ini." }
+    let rules = if plain { "- Jawab langsung di sini. Jangan membuat berkas atau menjalankan perintah." } else { "- Jangan commit, push, atau menggabungkan branch. Pengguna yang menyetujuinya.\n- Jawab singkat: apa yang kamu ubah atau temukan, dan apa yang perlu diketahui agent berikutnya." }
     """
-    Kamu adalah $me. Kamu bekerja di satu chat dan satu folder kerja bersama agent lain (Claude Code, Codex, Antigravity), bergiliran. Perubahan mereka sudah ada di folder ini.
+    Kamu adalah $me. $place
 
     ## Memori bersama
     ${clip(memory, 20_000)}
@@ -109,8 +112,7 @@ pub fn chat_prompt(agent: Agent, notes: Vec<str>, history: Vec<Said>, text: str)
 
     ## Aturan
     - Kerjakan hanya bagian yang ditujukan untukmu (@${agent_name(agent)}). Kalau tidak ada pembagian, kerjakan semuanya.
-    - Jangan commit, push, atau menggabungkan branch. Pengguna yang menyetujuinya.
-    - Jawab singkat: apa yang kamu ubah atau temukan, dan apa yang perlu diketahui agent berikutnya.
+    $rules
     - Kalau ada aturan proyek baru yang berguna untuk semua agent, usulkan dengan satu baris yang diawali "$PROPOSAL". Pengguna yang memutuskan.
     """
 }

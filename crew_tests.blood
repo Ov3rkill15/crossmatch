@@ -1,0 +1,45 @@
+namespace aorta
+
+test "pemakaian Claude Code dibaca dari keluaran resminya" {
+    let text = "You are using your subscription\n\nCurrent session: 27% used · 1h 27m of 5h · resets Jan 1, 2027, 12:30am (Asia/Jakarta)\nCurrent week (all models): 45% used · day 3 of 7 · resets May 5, 2027, 12pm (Asia/Jakarta)\nLast 24h · 38 requests"
+    assert claude_limits(text) == [
+        Limit { group: "", label: "5 jam", used: 27, resets: "1 Jan 00.30" },
+        Limit { group: "", label: "Minggu ini", used: 45, resets: "5 Mei 12.00" },
+    ]
+    assert claude_limits("tidak ada angka").is_empty()
+}
+
+test "pemakaian dan model Antigravity" {
+    let text = "{\"command\":{\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":0.8995936,\"reset_time\":\"2027-01-03T03:37:08Z\"}]},{\"name\":\"Claude and GPT models\",\"buckets\":[{\"window\":\"5h\",\"remaining_fraction\":0.2}]}]}}}"
+    let limits = agy_limits(text, 25200)
+    assert limits == [
+        Limit { group: "Gemini", label: "Minggu ini", used: 10, resets: "3 Jan 10.37" },
+        Limit { group: "Claude dan GPT", label: "5 jam", used: 80, resets: "" },
+    ]
+    assert agy_limits("bukan json", 0).is_empty()
+    assert agy_models("Fetching available models...\ngemini-x\tGemini X\n") == [Model { id: "gemini-x", label: "Gemini X" }]
+    // Hanya batas untuk model yang dipilih yang dihitung.
+    let c = Crew { agent: .Antigravity, model: "", models: [], limits, problem: "", checked: true }
+    assert most_used(c) == .Some(10)
+    c.model = "claude-opus"
+    assert most_used(c) == .Some(80)
+}
+
+test "pemakaian dan model Codex" {
+    let text = "{\"id\":1,\"result\":{}}\n{\"id\":2,\"result\":{\"data\":[{\"model\":\"gpt-a\",\"displayName\":\"GPT A\",\"hidden\":false},{\"model\":\"gpt-b\",\"hidden\":true}]}}\n{\"id\":3,\"result\":{\"rateLimits\":{\"primary\":{\"usedPercent\":60,\"windowDurationMins\":300,\"resetsAt\":1798738525},\"secondary\":null}}}\n"
+    assert codex_models(text) == [Model { id: "gpt-a", label: "GPT A" }]
+    assert codex_limits(text, 25200) == [Limit { group: "", label: "5 jam", used: 60, resets: "1 Jan 00.35" }]
+    assert codex_limits("{\"id\":3,\"error\":{\"message\":\"belum masuk\"}}", 0).is_empty()
+}
+
+test "model pilihan diingat" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let crews = load_crews(tmp.path())
+        assert crews.len() == 3 && model_label(crews[0]) == "Bawaan"
+        crews[0].model = "opus"
+        save_models(tmp.path(), crews)?
+        assert model_label(load_crews(tmp.path())[0]) == "Opus"
+    }
+}

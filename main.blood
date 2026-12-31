@@ -3,7 +3,7 @@ namespace aorta
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random } {
     try {
-        provide { std.tasks.PoolTasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, ui.WindowHost } { command(std.os.args())? }
+        provide { std.tasks.PoolTasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, ui.WindowHost, Frame } { command(std.os.args())? }
     } catch {
         std.sys.IoError { path, .. } => {
             std.sys.Stdio.eprintln("gagal menjalankan atau membaca: $path")
@@ -20,11 +20,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
     }
 }
 
-priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random, std.sys.Env, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, ui.WindowHost } fails { std.sys.IoError, GitError, sql.Error } {
+priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random, std.sys.Env, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, ui.WindowHost, Frame } fails { std.sys.IoError, GitError, sql.Error } {
     if args.len() == 4 && args[0] == "ask" {
         let .Some(agent) = parse_agent(args[1]) else { return usage() }
         let .Some(limit) = parse_limit(args[2]) else { return usage() }
-        for result in run_all([agent_command(agent, .Read, args[3], "")], limit)? {
+        for result in run_all([agent_command(agent, .Read, "", args[3], "")], limit)? {
             return report(agent_name(agent), result)?
         }
         return 1
@@ -91,7 +91,7 @@ priv fn run_jobs(repo: str, jobs: Vec<Job>, limit: u64) -> u8 needs { std.sys.St
         let cmds: Vec<std.sys.Command> = []
         for i in 0..jobs.len() {
             ids.push(record_start(jobs[i], started)?)
-            let cmd = agent_command(jobs[i].agent, .Edit, jobs[i].prompt, trees[i].path)
+            let cmd = agent_command(jobs[i].agent, .Edit, "", jobs[i].prompt, trees[i].path)
             cmd.env = queue.env.clone()
             cmds.push(cmd)
         }

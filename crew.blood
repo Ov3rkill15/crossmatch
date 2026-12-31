@@ -1,0 +1,283 @@
+/// Model dan sisa pemakaian tiap agent, hanya dari perintah resmi CLI-nya. Yang tidak bisa dibaca
+/// ditampilkan sebagai masalah, bukan diperkirakan.
+namespace aorta
+
+/// Model yang bisa dipilih; `id` kosong berarti bawaan CLI.
+@derive(Eq)
+pub struct Model { id: str, label: str }
+
+/// Satu batas pemakaian. `group` terisi jika batasnya hanya untuk sebagian model.
+@derive(Eq)
+pub struct Limit {
+    group: str,
+    label: str,
+    /// Persen yang sudah terpakai.
+    used: i64,
+    /// Kapan batasnya dimulai lagi, atau kosong.
+    resets: str,
+}
+
+/// Keadaan satu agent di panel Agent.
+@derive(Eq)
+pub struct Crew {
+    agent: Agent,
+    /// Model pilihan pengguna.
+    model: str,
+    models: Vec<Model>,
+    limits: Vec<Limit>,
+    /// Alasan pemakaiannya tidak terbaca.
+    problem: str,
+    /// Sudah pernah diperiksa.
+    checked: bool,
+}
+
+/// Berkas pilihan model di folder data Aorta.
+priv fn models_path(data: str) -> str { std.path.join(data, "model") }
+
+/// Semua agent dengan model yang terakhir dipilih.
+pub fn load_crews(data: str) -> Vec<Crew> needs { std.sys.Fs } {
+    let saved = std.sys.Fs.read_text(models_path(data)) ?? ""
+    let out: Vec<Crew> = []
+    for agent in AGENTS {
+        let model = ""
+        for line in saved.lines() {
+            let parts = line.split("\t")
+            if parts.len() == 2 && parts[0] == agent_name(agent) { model = parts[1].clone() }
+        }
+        out.push(Crew { agent, model, models: known_models(agent), limits: [], problem: "", checked: false })
+    }
+    out
+}
+
+pub fn save_models(data: str, crews: Vec<Crew>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lines = [ "${agent_name(c.agent)}\t${c.model}\n" for c in crews ]
+    std.sys.Fs.make_dir_all(data)?
+    std.sys.write_text(models_path(data), std.text.join(lines, ""))?
+}
+
+/// Claude Code tidak punya perintah daftar model; ini alias yang ada di dokumentasinya.
+priv fn known_models(agent: Agent) -> Vec<Model> {
+    match agent {
+        .Claude => [ Model { id: m.0.clone(), label: m.1.clone() } for m in [("fable", "Fable"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")] ],
+        .Codex | .Antigravity => [],
+    }
+}
+
+/// Nama model pilihan `c`.
+pub fn model_label(c: Crew) -> str {
+    if c.model.is_empty() { return "Bawaan" }
+    for m in c.models { if m.id == c.model { return m.label.clone() } }
+    c.model.clone()
+}
+
+/// Persen terpakai dari batas paling sempit yang berlaku untuk model pilihan `c`.
+pub fn most_used(c: Crew) -> Option<i64> {
+    let gemini = c.model.is_empty() || c.model.starts_with("gemini")
+    let top: Option<i64> = .None
+    for l in c.limits {
+        if !l.group.is_empty() && l.group.starts_with("Gemini") != gemini { continue }
+        if l.used > (top ?? -1) { top = .Some(l.used) }
+    }
+    top
+}
+
+/// Batas waktu membaca pemakaian satu agent.
+priv const CHECK_NS: u64 = 45_000_000_000
+
+/// Membaca model dan pemakaian `agent` di folder `cwd`. `zone` adalah selisih waktu setempat dari
+/// UTC dalam detik.
+pub fn check_crew(agent: Agent, cwd: str, zone: i64, cancelled: || -> bool) -> Crew needs { std.sys.Process, std.sys.Clock } {
+    let c = Crew { agent, model: "", models: known_models(agent), limits: [], problem: "", checked: true }
+    let problem = try {
+        match agent {
+            .Claude => {
+                let text = output_from(["claude", "-p", "/usage", "--output-format", "json", "--no-session-persistence"], cwd, { => cancelled() })?
+                c.limits = claude_limits(json_text(text, "result"))
+            }
+            .Antigravity => {
+                c.models = agy_models(output_from(["agy", "models"], cwd, { => cancelled() })?)
+                c.limits = agy_limits(output_from(["agy", "usage", "--output-format", "json"], cwd, { => cancelled() })?, zone)
+            }
+            .Codex => {
+                let text = ask_codex(cwd, { => cancelled() })?
+                c.models = codex_models(text)
+                c.limits = codex_limits(text, zone)
+            }
+        }
+        if c.limits.is_empty() { "CLI tidak melaporkan pemakaian. Pastikan sudah masuk ke akunnya." } else { "" }
+    } catch {
+        std.sys.IoError { path, .. } => "Tidak bisa menjalankan $path",
+    }
+    c.problem = problem
+    c
+}
+
+priv fn output_from(args: Vec<str>, cwd: str, cancelled: || -> bool) -> str needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let cmd = std.sys.argv_command(args)
+    cmd.cwd = cwd.clone()
+    run_agent(cmd, CHECK_NS, { => cancelled() })?.stdout
+}
+
+/// Permintaan ke server resmi Codex, satu JSON per baris.
+priv const CODEX_ASKS: str = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"aorta\",\"title\":\"Aorta\",\"version\":\"0.1.0\"}}}\n{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"model/list\",\"params\":{}}\n{\"id\":3,\"method\":\"account/rateLimits/read\"}\n"
+
+/// Menjalankan `codex app-server` sampai kedua jawabannya datang. Servernya berhenti begitu stdin
+/// ditutup, jadi stdin dibiarkan terbuka.
+priv fn ask_codex(cwd: str, cancelled: || -> bool) -> str needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let cmd = std.sys.argv_command(["codex", "app-server"])
+    cmd.cwd = cwd.clone()
+    let deadline = std.sys.Clock.now() + CHECK_NS
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+    let out = std.bytes.Bytes.new()
+    let failure: Option<std.sys.IoError> = .None
+    try { child.write_all(std.bytes.of_str(CODEX_ASKS).view_of())? } catch { e => failure = .Some(e) }
+    let open = failure is .None
+    while open && !cancelled() && std.sys.Clock.now() < deadline {
+        try { open = child.read_stdout_within(mut out, 200_000_000)? > 0 } catch {
+            e => if e.kind != .TimedOut {
+                failure = .Some(e)
+                open = false
+            },
+        }
+        let text = std.text.from_utf8_lossy(out.view_of())
+        if answered(text, 2) && answered(text, 3) { open = false }
+    }
+    child.abort()
+    if failure is .Some(e) { fail e }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Apakah jawaban `id` sudah lengkap satu baris.
+priv fn answered(text: str, id: i64) -> bool {
+    let at = std.text.find(text, "{\"id\":$id,") ?? return false
+    text[at..text.len()].contains("\n")
+}
+
+/// Isi teks `key` di objek JSON `text`, atau kosong.
+priv fn json_text(text: str, key: str) -> str {
+    let raw = std.bytes.of_str(text)
+    try { std.json.Cursor.new(raw.view_of()).str_or(key, "")? } catch { std.json.Bad { .. } => "" }
+}
+
+/// Batas dari `claude -p /usage`, misalnya "Current session: 23% used · ... · resets Jan 5, 2027,
+/// 12pm (Asia/Jakarta)".
+pub fn claude_limits(text: str) -> Vec<Limit> {
+    let out: Vec<Limit> = []
+    for line in text.lines() {
+        let end = std.text.find(line, "% used") ?? continue
+        let colon = std.text.find(line, ": ") ?? continue
+        if colon + 2 > end { continue }
+        let used = std.num.parse_i64(line[colon + 2..end]) ?? -1
+        if used < 0 { continue }
+        let name = line[0..colon].clone()
+        let label = if name == "Current session" { "5 jam" } else { name.replace("Current week (all models)", "Minggu ini").replace("Current week", "Minggu ini") }
+        let resets = ""
+        let at = std.text.find(line, "resets ") ?? line.len()
+        if at < line.len() {
+            let rest = line[at + 7..line.len()]
+            let stop = std.text.find(rest, " (") ?? rest.len()
+            resets = local_words(rest[0..stop].clone())
+        }
+        out.push(Limit { group: "", label, used, resets })
+    }
+    out
+}
+
+priv const MONTHS: [(str, str); 12] = [("Jan", "Jan"), ("Feb", "Feb"), ("Mar", "Mar"), ("Apr", "Apr"), ("May", "Mei"), ("Jun", "Jun"), ("Jul", "Jul"), ("Aug", "Agu"), ("Sep", "Sep"), ("Oct", "Okt"), ("Nov", "Nov"), ("Dec", "Des")]
+
+/// "Jan 5, 2027, 12:30pm" menjadi "5 Jan 12.30". Bentuk lain dikembalikan apa adanya.
+priv fn local_words(text: str) -> str {
+    let parts = text.split(", ")
+    let time = parts[parts.len() - 1].clone()
+    if time.len() < 3 { return text.clone() }
+    let bare = time[0..time.len() - 2].clone().split(":")
+    let hour = std.num.parse_i64(bare[0]) ?? -1
+    let minute = if bare.len() > 1 { std.num.parse_i64(bare[1]) ?? -1 } else { 0 }
+    if hour < 1 || hour > 12 || minute < 0 || !(time.ends_with("am") || time.ends_with("pm")) { return text.clone() }
+    let clock = clock_text((hour % 12 + if time.ends_with("pm") { 12 } else { 0 }) * 3600 + minute * 60, 0)
+    if parts.len() == 1 { return clock }
+    let day = parts[0].clone().split(" ")
+    if day.len() == 2 { for m in MONTHS { if m.0 == day[0] { return "${day[1]} ${m.1} $clock" } } }
+    text.clone()
+}
+
+/// Tanggal dan jam `secs` (detik Unix), misalnya "5 Jan 12.30".
+pub fn date_text(secs: i64, zone: i64) -> str {
+    let d = std.time.civil_from_days((secs + zone) / 86400)
+    let iso = std.text.show(d)
+    let month = std.num.parse_u64(iso[5..7]) ?? 1
+    "${std.num.parse_i64(iso[8..10]) ?? 1} ${MONTHS[month - 1].1} ${clock_text(secs, zone)}"
+}
+
+/// Model dari `agy models`: id, tab, lalu namanya.
+pub fn agy_models(text: str) -> Vec<Model> {
+    let out: Vec<Model> = []
+    for line in text.lines() {
+        let parts = line.split("\t")
+        if parts.len() == 2 { out.push(Model { id: parts[0].clone(), label: printable(parts[1]) }) }
+    }
+    out
+}
+
+/// Batas dari `agy usage --output-format json`.
+pub fn agy_limits(text: str, zone: i64) -> Vec<Limit> {
+    try { read_agy(text, zone)? } catch { std.json.Bad { .. } => [] }
+}
+
+priv fn read_agy(text: str, zone: i64) -> Vec<Limit> fails { std.json.Bad } {
+    let out: Vec<Limit> = []
+    let raw = std.bytes.of_str(text)
+    let groups = std.json.Cursor.new(raw.view_of()).field("command")?.field("data")?.field("groups")?
+    while groups.next_elem()? is .Some(g) {
+        let group = printable(g.str_or("name", "")?.replace(" Models", "").replace(" models", "").replace(" and ", " dan "))
+        let buckets = g.field("buckets")?
+        while buckets.next_elem()? is .Some(b) {
+            let left = b.f64_or("remaining_fraction", 1.0)?
+            let used = std.num.max(0, std.num.min(100, 100 - (left * 100.0 + 0.5).to_i64()))
+            let label = match b.str_or("window", "")? { "5h" => "5 jam", "weekly" => "Minggu ini", other => printable(other) }
+            let at = b.str_or("reset_time", "")?
+            let resets = try { date_text(std.time.parse_rfc3339(at)?.ns / 1_000_000_000, zone) } catch { std.Malformed { .. } => "" }
+            out.push(Limit { group: group.clone(), label, used, resets })
+        }
+    }
+    out
+}
+
+/// Hasil permintaan `id` di keluaran server Codex.
+priv fn codex_result(text: str, id: i64) -> Option<str> {
+    for line in text.lines() { if line.starts_with("{\"id\":$id,") { return .Some(line.clone()) } }
+    .None
+}
+
+pub fn codex_models(text: str) -> Vec<Model> {
+    let .Some(line) = codex_result(text, 2) else { return [] }
+    let raw = std.bytes.of_str(line)
+    try {
+        let out: Vec<Model> = []
+        let list = std.json.Cursor.new(raw.view_of()).field("result")?.field("data")?
+        while list.next_elem()? is .Some(m) {
+            if m.bool_or("hidden", false)? { continue }
+            let id = m.str_or("model", "")?
+            if !id.is_empty() { out.push(Model { id: id.clone(), label: printable(m.str_or("displayName", id)?) }) }
+        }
+        out
+    } catch { std.json.Bad { .. } => [] }
+}
+
+pub fn codex_limits(text: str, zone: i64) -> Vec<Limit> {
+    let .Some(line) = codex_result(text, 3) else { return [] }
+    let raw = std.bytes.of_str(line)
+    try {
+        let out: Vec<Limit> = []
+        let limits = std.json.Cursor.new(raw.view_of()).field("result")?.field("rateLimits")?
+        for key in ["primary", "secondary"] {
+            let .Some(w) = limits.opt_field(key)? else { continue }
+            if w.kind()? != .Object { continue }
+            let minutes = w.i64_or("windowDurationMins", 0)?
+            let label = if minutes == 10080 { "Minggu ini" } else if minutes >= 1440 { "${minutes / 1440} hari" } else { "${minutes / 60} jam" }
+            let at = w.i64_or("resetsAt", 0)?
+            out.push(Limit { group: "", label, used: (w.f64_or("usedPercent", 0.0)? + 0.5).to_i64(), resets: if at > 0 { date_text(at, zone) } else { "" } })
+        }
+        out
+    } catch { std.json.Bad { .. } => [] }
+}

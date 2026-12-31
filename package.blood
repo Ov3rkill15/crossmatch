@@ -2,7 +2,10 @@ Package {
     name: "aorta"
     version: "0.1.0"
     entry: "aorta.main"
-    ffi: Ffi {}
+    ffi: Ffi {
+        symbols: ["aorta_frame_*"]
+        linux: Link { c_sources: ["native/bingkai.c"], c_flags: ["-std=c23"], libs: ["xcb"] }
+    }
     deps: [
         Dep { name: "sql", source: .Blood, caps: [.Clock] },
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] },

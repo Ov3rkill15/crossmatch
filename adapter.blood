@@ -34,7 +34,8 @@ pub fn parse_agent(name: str) -> Option<Agent> {
     match name {
         "claude" => .Some(.Claude),
         "codex" => .Some(.Codex),
-        "agy" => .Some(.Antigravity),
+        // Nama lengkapnya yang tampil di jendela, jadi itu juga diterima.
+        "agy" | "antigravity" => .Some(.Antigravity),
         _ => .None,
     }
 }
@@ -61,8 +62,9 @@ pub enum Access {
 /// Izin tambahan agy untuk satu sesi; pengaturan pengguna tidak diubah.
 priv const AGY_SETTINGS: str = "{\"permissions\":{\"allow\":[\"command(blood check)\",\"command(blood test)\"]}}"
 
-/// Perintah non-interaktif `agent` untuk `prompt`, dijalankan di `cwd`.
-pub fn agent_command(agent: Agent, access: Access, prompt: str, cwd: str) -> std.sys.Command {
+/// Perintah non-interaktif `agent` untuk `prompt`, dijalankan di `cwd`. `model` kosong berarti
+/// bawaan CLI.
+pub fn agent_command(agent: Agent, access: Access, model: str, prompt: str, cwd: str) -> std.sys.Command {
     let edit = access == .Edit
     let args: Vec<str> = match agent {
         .Claude => if edit {
@@ -70,7 +72,12 @@ pub fn agent_command(agent: Agent, access: Access, prompt: str, cwd: str) -> std
         } else {
             ["claude", "--permission-mode", "manual", "-p", prompt.clone()]
         },
-        .Codex => ["codex", "exec", "--color", "never", "--sandbox", if edit { "workspace-write" } else { "read-only" }, "--", prompt.clone()],
+        // Codex menolak folder di luar Git; untuk membaca saja, sandbox-nya sudah cukup.
+        .Codex => if edit {
+            ["codex", "exec", "--color", "never", "--sandbox", "workspace-write", "--", prompt.clone()]
+        } else {
+            ["codex", "exec", "--color", "never", "--sandbox", "read-only", "--skip-git-repo-check", "--", prompt.clone()]
+        },
         // Tanpa `--no-server`, agy bisa menyerahkan kerja ke server bersama yang tidak ikut
         // berhenti saat proses ini dihentikan.
         .Antigravity => if edit {
@@ -78,6 +85,15 @@ pub fn agent_command(agent: Agent, access: Access, prompt: str, cwd: str) -> std
         } else {
             ["agy", "--no-server", "--sandbox", "--mode", "plan", "-p", prompt.clone()]
         },
+    }
+    if !model.is_empty() {
+        // Tepat setelah nama program, atau setelah subperintah `exec`.
+        let at: u64 = if agent == .Codex { 2 } else { 1 }
+        let rest = args[at..args.len()].to_vec()
+        args.truncate(at)
+        args.push("--model")
+        args.push(model.clone())
+        for a in rest { args.push(a.clone()) }
     }
     let cmd = std.sys.argv_command(args)
     cmd.cwd = cwd.clone()

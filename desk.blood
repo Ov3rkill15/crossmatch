@@ -1,6 +1,6 @@
-/// Pekerjaan di balik jendela: satu juru tulis memegang git dan riwayat, dan sampai `MAX_PARALLEL`
-/// pekerja menjalankan agent. Jendela hanya mengirim `Request` dan membaca `Board`, jadi tidak
-/// pernah menunggu git.
+/// Pekerjaan di balik jendela: satu juru tulis memegang git dan riwayat semua proyek, dan sampai
+/// `MAX_PARALLEL` pekerja menjalankan agent. Jendela hanya mengirim `Request` dan membaca `Board`,
+/// jadi tidak pernah menunggu git.
 namespace aorta
 
 /// Baris diff paling banyak di jendela. Yang lebih panjang hanya bisa disetujui lewat terminal,
@@ -31,6 +31,22 @@ pub enum Request {
     DropNote { id: i64 },
     /// Menyimpan atau mengabaikan catatan yang diusulkan giliran `id`.
     Decide { id: i64, text: str, kept: bool },
+    /// Menampilkan proyek di `repo`. Agent di proyek lain tetap bekerja.
+    Visit { repo: str },
+    /// Memilih folder proyek baru lewat dialog.
+    AddProject,
+    /// Memakai `model` untuk giliran berikutnya; kosong berarti bawaan CLI.
+    UseModel { agent: Agent, model: str },
+    /// Membaca ulang pemakaian semua agent.
+    CheckUsage,
+}
+
+/// Satu proyek di daftar.
+@derive(Eq)
+pub struct Place {
+    repo: str,
+    /// Giliran yang belum selesai di sana.
+    active: u64,
 }
 
 /// Satu chat di daftar.
@@ -76,7 +92,12 @@ pub struct Detail {
 @derive(Eq)
 pub struct Board {
     rev: u64,
+    /// Chat biasa dulu, lalu proyeknya.
+    places: Vec<Place>,
     repo: str,
+    /// Yang ditampilkan adalah chat biasa: tanpa folder proyek, dan agent hanya membaca.
+    plain: bool,
+    crews: Vec<Crew>,
     branch: str,
     chats: Vec<Chat>,
     /// Giliran yang sedang berjalan atau menunggu, dari semua chat.
@@ -88,26 +109,38 @@ pub struct Board {
 
 /// `Board` kosong untuk `repo`.
 pub fn empty_board(repo: str) -> Board {
-    Board { rev: 0, repo: repo.clone(), branch: "", chats: [], pending: [], detail: .None, notes: [], notice: "" }
+    Board { rev: 0, places: [], repo: repo.clone(), plain: false, crews: [], branch: "", chats: [], pending: [], detail: .None, notes: [], notice: "" }
 }
 
+/// Giliran `id` di proyek ke-`room`; tiap proyek punya nomor giliran sendiri.
+@derive(Eq, Copy)
+struct Ticket { room: u64, id: i64 }
+
 /// Agent yang akan dijalankan pekerja.
-struct Work { id: i64, cmd: std.sys.Command, limit_ns: u64 }
+struct Work { ticket: Ticket, cmd: std.sys.Command, limit_ns: u64 }
 
 /// Kabar untuk juru tulis.
 enum Event {
     Ask { request: Request },
-    Began { id: i64 },
-    Ended { id: i64, status: str, output: str },
+    Began { ticket: Ticket },
+    Ended { ticket: Ticket, status: str, output: str },
+    Checked { crew: Crew },
+    /// Pesan dari pekerjaan sampingan.
+    Trouble { text: str },
 }
+
+/// Pekerjaan sampingan yang tidak boleh menahan juru tulis.
+@derive(Eq)
+enum Errand { PickProject, Check { agent: Agent } }
 
 /// Bagian yang dipakai bersama oleh jendela, juru tulis, dan pekerja.
 pub struct Desk {
     inbox: std.sync.Channel<Event>,
     works: std.sync.Channel<Work>,
+    errands: std.sync.Channel<Errand>,
     board: std.sync.Mutex<Board>,
     /// Tugas yang diminta berhenti.
-    stopped: std.sync.Mutex<Vec<i64>>,
+    stopped: std.sync.Mutex<Vec<Ticket>>,
     /// Jendela ditutup; semua agent dihentikan.
     closing: std.sync.Atomic<bool>,
 }
@@ -117,17 +150,19 @@ pub fn new_desk(repo: str) -> Desk {
     Desk {
         inbox: std.sync.Channel.new<Event>(0),
         works: std.sync.Channel.new<Work>(0),
+        errands: std.sync.Channel.new<Errand>(0),
         board: std.sync.Mutex.new(empty_board(repo)),
-        stopped: std.sync.Mutex.new<Vec<i64>>([]),
+        stopped: std.sync.Mutex.new<Vec<Ticket>>([]),
         closing: std.sync.Atomic.new(false),
     }
 }
 
 /// Melepas `desk` setelah juru tulis dan semua pekerja selesai.
 pub fn release_desk(move desk: Desk) {
-    let Desk { inbox, works, board, stopped, closing: _ } = move desk
+    let Desk { inbox, works, errands, board, stopped, closing: _ } = move desk
     std.sync.Channel.release(move inbox)
     std.sync.Channel.release(move works)
+    std.sync.Channel.release(move errands)
     let _ = std.sync.Mutex.into_inner(move board)
     let _ = std.sync.Mutex.into_inner(move stopped)
 }
@@ -141,37 +176,66 @@ pub fn ask(desk: Desk, move request: Request) {
 pub fn work(desk: Desk) needs { std.sys.Process, std.sys.Clock } {
     loop {
         let job = desk.works.recv() catch { std.sync.ChannelClosed {} => return }
-        let id = job.id
-        if is_stopped(desk, id) {
-            let _ = desk.inbox.try_send(.Ended { id, status: status_text(.Cancelled), output: "" })
+        let ticket = job.ticket
+        if is_stopped(desk, ticket) {
+            let _ = desk.inbox.try_send(.Ended { ticket, status: status_text(.Cancelled), output: "" })
             continue
         }
-        let _ = desk.inbox.try_send(.Began { id })
+        let _ = desk.inbox.try_send(.Began { ticket })
         let (status, output) = try {
-            let run = run_agent(job.cmd, job.limit_ns, { => is_stopped(desk, id) })?
+            let run = run_agent(job.cmd, job.limit_ns, { => is_stopped(desk, ticket) })?
             (status_text(run.end), agent_output(run))
         } catch {
             e => ("gagal", "gagal dijalankan: ${e.path}"),
         }
-        let _ = desk.inbox.try_send(.Ended { id, status, output })
+        let _ = desk.inbox.try_send(.Ended { ticket, status, output })
     }
 }
 
-/// Apakah tugas `id` harus berhenti.
-priv fn is_stopped(desk: Desk, id: i64) -> bool {
-    desk.closing.load(.Acquire) || desk.stopped.with { ids => ids.contains(id) }
+/// Mengerjakan `errands` satu per satu sampai ditutup. `data` adalah folder data Aorta.
+pub fn run_errands(desk: Desk, data: str, zone: i64) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    loop {
+        let errand = desk.errands.recv() catch { std.sync.ChannelClosed {} => return }
+        if desk.closing.load(.Acquire) { continue }
+        match errand {
+            .Check { agent } => { let _ = desk.inbox.try_send(.Checked { crew: check_crew(agent, plain_folder(data), zone, { => desk.closing.load(.Acquire) }) }) }
+            .PickProject => {
+                let problem = try {
+                    if pick_project({ => desk.closing.load(.Acquire) })? is .Some(repo) { ask(desk, .Visit { repo }) }
+                    ""
+                } catch {
+                    GitError { message } => message,
+                    std.sys.IoError { path, .. } => "gagal menjalankan $path",
+                }
+                if !problem.is_empty() { let _ = desk.inbox.try_send(.Trouble { text: problem }) }
+            }
+        }
+    }
+}
+
+/// Tempat chat biasa di folder data Aorta, dan folder kosong tempat agent-nya berjalan.
+pub fn plain_home(data: str) -> str { std.path.join(data, "obrolan") }
+priv fn plain_folder(data: str) -> str { std.path.join(plain_home(data), "ruang") }
+
+/// Apakah giliran `ticket` harus berhenti.
+priv fn is_stopped(desk: Desk, ticket: Ticket) -> bool {
+    desk.closing.load(.Acquire) || desk.stopped.with { list => list.contains(ticket) }
 }
 
 /// Giliran yang belum diserahkan ke pekerja.
-struct Waiting { id: i64, task: str, agent: Agent, text: str }
+struct Waiting { id: i64, task: str, agent: Agent, model: str, text: str }
 
 /// Giliran yang ada di pekerja. `before` adalah isi folder kerja sebelum giliran itu.
 struct Busy { id: i64, task: str, before: str }
 
-/// Keadaan juru tulis.
-struct Clerk {
+/// Satu proyek, atau chat biasa.
+struct Room {
+    /// Urutannya di `Clerk.rooms`.
+    index: u64,
     repo: str,
-    queue: AgentQueue,
+    plain: bool,
+    /// Riwayatnya sudah disiapkan.
+    ready: bool,
     /// Giliran milik jendela ini yang belum selesai, dan apakah agent-nya sudah mulai.
     active: Map<i64, bool>,
     waiting: Vec<Waiting>,
@@ -181,43 +245,127 @@ struct Clerk {
     notice: str,
 }
 
-/// Melayani `inbox` sampai ditutup dan kosong. Kalau riwayatnya tidak bisa dibuka, alasannya
-/// ditampilkan di jendela.
-pub fn serve_desk(desk: Desk, repo: str, queue: AgentQueue) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
-    try { clerk_loop(desk, repo, queue)? } catch {
-        GitError { message } => tell(desk, "Aorta berhenti melayani jendela: ${printable(message)}"),
-        std.sys.IoError { path, .. } => tell(desk, "Aorta berhenti melayani jendela: gagal membaca $path"),
-        e => tell(desk, "Aorta berhenti melayani jendela: ${std.text.show(e)}"),
+priv fn new_room(index: u64, repo: str, plain: bool) -> Room {
+    Room { index, repo: repo.clone(), plain, ready: false, active: Map.new(), waiting: [], busy: [], opened: .None, review: .None, notice: "" }
+}
+
+/// Folder kerja giliran di chat `task`.
+priv fn folder_of(c: Room, task: str) -> str { if c.plain { std.path.join(c.repo, "ruang") } else { worktree_path(c.repo, task) } }
+
+/// Keadaan juru tulis. `rooms[0]` adalah chat biasa.
+struct Clerk { data: str, queue: AgentQueue, rooms: Vec<Room>, shown: u64, crews: Vec<Crew> }
+
+/// Melayani `inbox` sampai ditutup dan kosong, dimulai dari proyek `repo`. `data` adalah folder data
+/// Aorta. Kalau ada yang tidak bisa dibuka, alasannya ditampilkan di jendela.
+pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let c = Clerk { data: data.clone(), queue: queue.clone(), rooms: [new_room(0, plain_home(data), true)], shown: 0, crews: load_crews(data) }
+    for p in recent_projects(projects_path(data)) { c.rooms.push(new_room(c.rooms.len(), p, false)) }
+    // Pemeriksaan pemakaian berjalan di sini. Jika foldernya gagal dibuat, pemeriksaannya yang melapor.
+    try { std.sys.Fs.make_dir_all(plain_folder(data))? } catch { std.sys.IoError { .. } => {} }
+    for a in AGENTS { let _ = desk.errands.try_send(.Check { agent: a }) }
+    visit(desk, mut c, repo)
+    if queue.bypassed { tell(desk, "Peringatan: $QUEUE_BYPASSED") }
+    loop {
+        let event = desk.inbox.recv() catch {
+            std.sync.ChannelClosed {} => {
+                for i in 0..c.rooms.len() { if c.rooms[i].ready { attend(desk, mut c, i, .None) } }
+                return
+            }
+        }
+        match move event {
+            .Checked { crew } => {
+                for i in 0..c.crews.len() {
+                    if c.crews[i].agent != crew.agent { continue }
+                    let model = c.crews[i].model.clone()
+                    // Kegagalan sesaat tidak menghapus daftar model yang sudah terbaca.
+                    let models = if crew.models.is_empty() { c.crews[i].models.clone() } else { crew.models.clone() }
+                    c.crews[i] = Crew { agent: crew.agent, model, models, limits: crew.limits.clone(), problem: crew.problem.clone(), checked: true }
+                }
+                publish(desk, c)
+            }
+            .Trouble { text } => tell(desk, printable(text)),
+            .Ask { request: .Visit { repo: to } } => visit(desk, mut c, to),
+            .Ask { request: .AddProject } => { let _ = desk.errands.try_send(.PickProject) }
+            .Ask { request: .CheckUsage } => for a in AGENTS { let _ = desk.errands.try_send(.Check { agent: a }) },
+            .Ask { request: .UseModel { agent, model } } => {
+                for i in 0..c.crews.len() { if c.crews[i].agent == agent { c.crews[i].model = model.clone() } }
+                save_models(c.data, c.crews) catch { std.sys.IoError { path, .. } => tell(desk, "Pilihan model tidak tersimpan: $path") }
+                publish(desk, c)
+            }
+            .Began { ticket } => attend(desk, mut c, ticket.room, .Some(.Began { ticket })),
+            .Ended { ticket, status, output } => {
+                attend(desk, mut c, ticket.room, .Some(.Ended { ticket, status, output }))
+                // Pemakaiannya baru saja berubah.
+                for a in AGENTS { if desk.errands.len() < AGENTS.len() { let _ = desk.errands.try_send(.Check { agent: a }) } }
+            }
+            .Ask { request } => attend(desk, mut c, c.shown, .Some(.Ask { request })),
+        }
     }
 }
 
-priv fn clerk_loop(desk: Desk, repo: str, queue: AgentQueue) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, GitError, sql.Error } {
-    std.sys.Fs.make_dir_all(std.path.join(repo, ".aorta"))?
-    std.sys.write_text(std.path.join(repo, ".aorta/.gitignore"), "*\n")?
+/// Menampilkan proyek `repo`, dan menambahkannya ke daftar jika baru.
+priv fn visit(desk: Desk, mut c: Clerk, repo: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let at = c.rooms.len()
+    for i in 0..c.rooms.len() { if c.rooms[i].repo == repo { at = i } }
+    if at == c.rooms.len() { c.rooms.push(new_room(at, repo, false)) }
+    c.shown = at
+    desk.board.with { mut b =>
+        b.chats = []
+        b.pending = []
+        b.detail = .None
+        b.notes = []
+        b.branch = ""
+        b.notice = ""
+    }
+    if at > 0 { remember_project(projects_path(c.data), repo) catch { std.sys.IoError { .. } => {} } }
+    attend(desk, mut c, at, .None)
+}
+
+/// Mengerjakan `event` untuk proyek ke-`at` dengan riwayatnya terbuka.
+priv fn attend(desk: Desk, mut c: Clerk, at: u64, move event: Option<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    try { with_room(desk, mut c, at, move event)? } catch {
+        GitError { message } => tell(desk, printable(message)),
+        std.sys.IoError { path, .. } => tell(desk, "Gagal membaca atau menjalankan: $path"),
+        e => tell(desk, "Riwayat: ${std.text.show(e)}"),
+    }
+    publish(desk, c)
+}
+
+priv fn with_room(desk: Desk, mut c: Clerk, at: u64, move event: Option<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, GitError, sql.Error } {
+    let queue = c.queue.clone()
+    let crews = c.crews.clone()
+    let shown = at == c.shown
+    let repo = c.rooms[at].repo.clone()
+    if !c.rooms[at].ready {
+        std.sys.Fs.make_dir_all(std.path.join(repo, ".aorta"))?
+        if c.rooms[at].plain { std.sys.Fs.make_dir_all(folder_of(c.rooms[at], ""))? } else { std.sys.write_text(std.path.join(repo, ".aorta/.gitignore"), "*\n")? }
+    }
     provide { sql.sqlite.Open(store_path(repo), sql.sqlite.OpenOptions {}) } {
-        prepare_store()?
-        let notice = if queue.bypassed { "Peringatan: $QUEUE_BYPASSED" } else { "" }
-        let c = Clerk { repo: repo.clone(), queue: queue.clone(), active: Map.new(), waiting: [], busy: [], opened: .None, review: .None, notice }
-        refresh(desk, c)?
-        loop {
-            let event = desk.inbox.recv() catch {
-                std.sync.ChannelClosed {} => {
-                    drop_waiting(mut c, .None)?
-                    return
-                }
-            }
-            try { handle(desk, mut c, move event)? } catch {
-                GitError { message } => c.notice = printable(message),
-                std.sys.IoError { path, .. } => c.notice = "Gagal membaca atau menjalankan: $path",
-                e => c.notice = "Riwayat: ${std.text.show(e)}",
-            }
-            dispatch(desk, mut c)?
-            try { refresh(desk, c)? } catch {
-                GitError { message } => tell(desk, printable(message)),
-                std.sys.IoError { path, .. } => tell(desk, "Gagal membaca: $path"),
-                e => tell(desk, "Riwayat: ${std.text.show(e)}"),
+        if !c.rooms[at].ready {
+            prepare_store()?
+            c.rooms[at].ready = true
+        }
+        if move event is .Some(e) {
+            try { handle(desk, mut c.rooms[at], move e, crews)? } catch {
+                GitError { message } => c.rooms[at].notice = printable(message),
+                std.sys.IoError { path, .. } => c.rooms[at].notice = "Gagal membaca atau menjalankan: $path",
+                e => c.rooms[at].notice = "Riwayat: ${std.text.show(e)}",
             }
         }
+        dispatch(desk, mut c.rooms[at], queue, crews)?
+        if shown { refresh(desk, c.rooms[at])? }
+    }
+}
+
+/// Memperbarui daftar proyek dan agent di jendela.
+priv fn publish(desk: Desk, c: Clerk) {
+    let places = [ Place { repo: r.repo.clone(), active: r.active.len() } for r in c.rooms ]
+    desk.board.with { mut b =>
+        b.rev += 1
+        b.places = places
+        b.repo = c.rooms[c.shown].repo.clone()
+        b.plain = c.rooms[c.shown].plain
+        b.crews = c.crews.clone()
     }
 }
 
@@ -229,28 +377,32 @@ priv fn tell(desk: Desk, notice: str) {
     }
 }
 
-priv fn handle(desk: Desk, mut c: Clerk, move event: Event) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
+priv fn handle(desk: Desk, mut c: Room, move event: Event, crews: Vec<Crew>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
     match move event {
-        .Began { id } => { let _ = c.active.insert(id, true) }
-        .Ended { id, status, output } => {
+        .Began { ticket } => { let _ = c.active.insert(ticket.id, true) }
+        .Ended { ticket, status, output } => {
+            let id = ticket.id
             let _ = c.active.remove(id)
-            desk.stopped.with { mut ids => ids.retain({ x => x != id }) }
+            desk.stopped.with { mut list => list.retain({ x => x != ticket }) }
             record_end(id, status, unix_now())?
             record_output(id, output)?
             finish(mut c, id)?
         }
         .Ask { request } => {
             c.notice = ""
-            answer(desk, mut c, move request)?
+            answer(desk, mut c, move request, crews)?
         }
+        // Ditangani juru tulis sendiri.
+        .Checked { .. } | .Trouble { .. } => {}
     }
 }
 
 /// Mencatat berkas yang diubah giliran `id` dan membuka jalan untuk giliran berikutnya di chat itu.
-priv fn finish(mut c: Clerk, id: i64) needs { std.sys.Process, std.sys.Fs, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
+priv fn finish(mut c: Room, id: i64) needs { std.sys.Process, std.sys.Fs, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
     for i in 0..c.busy.len() {
         if c.busy[i].id != id { continue }
         let .Some(done) = take(mut c.busy, i) else { return }
+        if c.plain { return }
         let tree = open_worktree(c.repo, done.task)?
         record_touched(id, touched_between(tree, done.before, snapshot(tree)?)?)?
         return
@@ -264,7 +416,7 @@ priv fn take<T>(mut list: Vec<T>, i: u64) -> Option<T> {
 
 /// Menyerahkan giliran yang menunggu ke pekerja. Giliran di chat yang sama berurutan karena
 /// memakai folder yang sama; chat yang berbeda berjalan bersamaan.
-priv fn dispatch(desk: Desk, mut c: Clerk) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { sql.Error } {
+priv fn dispatch(desk: Desk, mut c: Room, queue: AgentQueue, crews: Vec<Crew>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { sql.Error } {
     if desk.closing.load(.Acquire) { return drop_waiting(mut c, .None)? }
     let i: u64 = 0
     while i < c.waiting.len() {
@@ -274,11 +426,11 @@ priv fn dispatch(desk: Desk, mut c: Clerk) needs { std.sys.Process, std.sys.Fs, 
         }
         let .Some(w) = take(mut c.waiting, i) else { return }
         let problem = try {
-            let tree = open_worktree(c.repo, w.task)?
-            let cmd = agent_command(w.agent, .Edit, prompt_for(w)?, tree.path)
-            cmd.env = c.queue.env.clone()
-            c.busy.push(Busy { id: w.id, task: w.task.clone(), before: snapshot(tree)? })
-            let _ = desk.works.try_send(Work { id: w.id, cmd, limit_ns: TURN_LIMIT_NS })
+            let before = if c.plain { "" } else { snapshot(open_worktree(c.repo, w.task)?)? }
+            let cmd = agent_command(w.agent, if c.plain { .Read } else { .Edit }, w.model, prompt_for(w, c.plain)?, folder_of(c, w.task))
+            cmd.env = queue.env.clone()
+            c.busy.push(Busy { id: w.id, task: w.task.clone(), before })
+            let _ = desk.works.try_send(Work { ticket: Ticket { room: c.index, id: w.id }, cmd, limit_ns: TURN_LIMIT_NS })
             ""
         } catch {
             GitError { message } => printable(message),
@@ -294,7 +446,7 @@ priv fn dispatch(desk: Desk, mut c: Clerk) needs { std.sys.Process, std.sys.Fs, 
 }
 
 /// Membatalkan giliran `task` yang belum diserahkan; `.None` berarti semuanya.
-priv fn drop_waiting(mut c: Clerk, task: Option<str>) needs { std.sys.Clock, sql.Db } fails { sql.Error } {
+priv fn drop_waiting(mut c: Room, task: Option<str>) needs { std.sys.Clock, sql.Db } fails { sql.Error } {
     let i: u64 = 0
     while i < c.waiting.len() {
         if task is .Some(t) && c.waiting[i].task != t {
@@ -308,7 +460,7 @@ priv fn drop_waiting(mut c: Clerk, task: Option<str>) needs { std.sys.Clock, sql
 }
 
 /// Perintah untuk `w`, dengan memori dan jawaban yang sudah ada saat ini.
-priv fn prompt_for(w: Waiting) -> str needs { sql.Db } fails { sql.Error } {
+priv fn prompt_for(w: Waiting, plain: bool) -> str needs { sql.Db } fails { sql.Error } {
     let history: Vec<Said> = []
     let last: i64 = 0
     let rows = recent_turns(HISTORY)?
@@ -322,17 +474,17 @@ priv fn prompt_for(w: Waiting) -> str needs { sql.Db } fails { sql.Error } {
         let (text, _) = split_proposals(output_of(r.id)? ?? "")
         history.push(Said { who: agent_label(r.agent), text: if text.is_empty() { "(${r.status})" } else { text } })
     }
-    chat_prompt(w.agent, [ n.text.clone() for n in all_notes()? ], history, w.text)
+    chat_prompt(w.agent, plain, [ n.text.clone() for n in all_notes()? ], history, w.text)
 }
 
 /// Mencatat pesan untuk tiap agent dan menyiapkan folder kerja chat itu.
-priv fn send(mut c: Clerk, chat: Option<str>, text: str, agents: Vec<Agent>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
+priv fn send(mut c: Room, chat: Option<str>, text: str, agents: Vec<Agent>, crews: Vec<Crew>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
     if text.trim().is_empty() || agents.is_empty() { fail GitError { message: "tulis pesannya dulu" } }
     let task = match chat {
         .Some(t) => t.clone(),
         .None => {
             let taken = [ t.task.clone() for t in recent_turns(HISTORY)? ]
-            for b in git(c.repo, ["for-each-ref", "--format=%(refname:lstrip=3)", "refs/heads/aorta"])?.lines() { taken.push(b.clone()) }
+            if !c.plain { for b in git(c.repo, ["for-each-ref", "--format=%(refname:lstrip=3)", "refs/heads/aorta"])?.lines() { taken.push(b.clone()) } }
             name_from(plain_text(text), taken)
         }
     }
@@ -341,22 +493,25 @@ priv fn send(mut c: Clerk, chat: Option<str>, text: str, agents: Vec<Agent>) nee
             fail GitError { message: "chat ini sedang dikerjakan oleh Aorta lain" }
         }
     }
-    if !std.sys.Fs.exists(worktree_path(c.repo, task))? { let _ = create_worktree(c.repo, task)? }
+    if !c.plain && !std.sys.Fs.exists(worktree_path(c.repo, task))? { let _ = create_worktree(c.repo, task)? }
     let first: i64 = 0
     for agent in agents {
         let id = record_start(Job { agent, task: task.clone(), prompt: text.clone() }, unix_now())?
         if first == 0 { first = id }
         record_turn(id, first)?
+        let model = ""
+        for k in crews { if k.agent == agent { model = k.model.clone() } }
+        record_model(id, model)?
         let _ = c.active.insert(id, false)
-        c.waiting.push(Waiting { id, task: task.clone(), agent, text: text.clone() })
+        c.waiting.push(Waiting { id, task: task.clone(), agent, model, text: text.clone() })
     }
     c.opened = .Some(task)
     c.review = .None
 }
 
-priv fn answer(desk: Desk, mut c: Clerk, move request: Request) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
+priv fn answer(desk: Desk, mut c: Room, move request: Request, crews: Vec<Crew>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
     match move request {
-        .Send { chat, text, agents } => send(mut c, chat, text, agents)?,
+        .Send { chat, text, agents } => send(mut c, chat, text, agents, crews)?,
         .Open { chat } => {
             c.opened = chat
             c.review = .None
@@ -395,9 +550,10 @@ priv fn answer(desk: Desk, mut c: Clerk, move request: Request) needs { std.sys.
             drop_waiting(mut c, chat)?
             for b in c.busy {
                 if chat is .Some(t) && b.task != t { continue }
-                desk.stopped.with { mut ids => ids.push(b.id) }
+                desk.stopped.with { mut list => list.push(Ticket { room: c.index, id: b.id }) }
             }
         }
+        .Visit { .. } | .AddProject | .UseModel { .. } | .CheckUsage => {}
         .Remove { task } => {
             idle(c, task)?
             c.review = .None
@@ -408,7 +564,7 @@ priv fn answer(desk: Desk, mut c: Clerk, move request: Request) needs { std.sys.
 }
 
 /// Gagal jika agent untuk `task` masih berjalan, di jendela ini atau di Aorta lain.
-priv fn idle(c: Clerk, task: str) needs { sql.Db } fails { sql.Error, GitError } {
+priv fn idle(c: Room, task: str) needs { sql.Db } fails { sql.Error, GitError } {
     for r in recent_turns(HISTORY)? {
         if r.task == task {
             if c.active.contains(r.id) || r.ended_at is .None {
@@ -424,7 +580,7 @@ priv const HISTORY: i64 = 400
 priv const SHOWN: u64 = 60
 
 /// Menyusun ulang `Board` dari riwayat dan folder kerja.
-priv fn refresh(desk: Desk, c: Clerk) needs { std.sys.Process, std.sys.Fs, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
+priv fn refresh(desk: Desk, c: Room) needs { std.sys.Process, std.sys.Fs, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
     let rows = recent_turns(HISTORY)?
     let chats: Vec<Chat> = []
     let at: Map<str, u64> = Map.new()
@@ -453,7 +609,7 @@ priv fn refresh(desk: Desk, c: Clerk) needs { std.sys.Process, std.sys.Fs, sql.D
         let i = at.get(task) ?? chats.len()
         if i < chats.len() { detail = .Some(describe(c, chats[i], picked)?) }
     }
-    let branch = current_branch(c.repo)?
+    let branch = if c.plain { "" } else { current_branch(c.repo)? }
     let notes = all_notes()?
     desk.board.with { mut b =>
         b.rev += 1
@@ -471,7 +627,7 @@ priv fn title_of(turn: Turn) -> str {
     if text.is_empty() { turn.task.clone() } else { clip(text, 80) }
 }
 
-priv fn describe(c: Clerk, chat: Chat, turns: Vec<Turn>) -> Detail needs { std.sys.Process, std.sys.Fs, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
+priv fn describe(c: Room, chat: Chat, turns: Vec<Turn>) -> Detail needs { std.sys.Process, std.sys.Fs, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
     let replies: Vec<Reply> = []
     for turn in turns {
         let (text, found) = split_proposals(output_of(turn.id)? ?? "")
@@ -482,7 +638,7 @@ priv fn describe(c: Clerk, chat: Chat, turns: Vec<Turn>) -> Detail needs { std.s
     let review = c.review.clone()
     let text: Option<str> = match review {
         .Some(r) => .Some(r.diff.clone()),
-        .None => if std.sys.Fs.exists(worktree_path(c.repo, chat.task))? { .Some(printable(worktree_diff(open_worktree(c.repo, chat.task)?)?)) } else { .None },
+        .None => if !c.plain && std.sys.Fs.exists(worktree_path(c.repo, chat.task))? { .Some(printable(worktree_diff(open_worktree(c.repo, chat.task)?)?)) } else { .None },
     }
     let hidden: u64 = 0
     let diff: Option<Vec<FileDiff>> = match text {

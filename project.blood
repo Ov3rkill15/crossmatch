@@ -5,7 +5,7 @@ namespace aorta
 priv const REMEMBERED: u64 = 8
 
 /// Folder data Aorta di `home`.
-priv fn data_dir(home: str) -> str { std.path.join(home, ".local/share/aorta") }
+pub fn data_dir(home: str) -> str { std.path.join(home, ".local/share/aorta") }
 
 priv const POWERSHELL: str = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 
@@ -13,8 +13,8 @@ priv const POWERSHELL: str = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/pow
 /// tidak terbuka di belakang. Judulnya dibaca dari argumen, bukan disisipkan ke skrip.
 priv const PICKER: str = "& { param($$title) [Console]::OutputEncoding = [Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $$top = New-Object Windows.Forms.Form -Property @{ TopMost = $$true }; $$d = New-Object Windows.Forms.FolderBrowserDialog -Property @{ Description = $$title; ShowNewFolderButton = $$false }; if ($$d.ShowDialog($$top) -eq 'OK') { [Console]::Write($$d.SelectedPath) } }"
 
-/// Berkas di `home` yang mencatat proyek terakhir.
-pub fn projects_path(home: str) -> str { std.path.join(data_dir(home), "proyek") }
+/// Berkas di folder data yang mencatat proyek terakhir.
+pub fn projects_path(data: str) -> str { std.path.join(data, "proyek") }
 
 /// Proyek yang pernah dibuka dan foldernya masih ada.
 pub fn recent_projects(file: str) -> Vec<str> needs { std.sys.Fs } {
@@ -30,16 +30,18 @@ pub fn remember_project(file: str, repo: str) needs { std.sys.Fs } fails { std.s
     std.sys.write_text(file, "${std.text.join(list, "\n")}\n")?
 }
 
+/// Waktu paling lama dialog folder dibiarkan terbuka.
+priv const PICK_NS: u64 = 30 * 60 * 1_000_000_000
+
 /// Meminta folder proyek lewat dialog Windows sampai yang dipilih adalah repo Git. `.None` berarti
-/// dibatalkan.
-pub fn pick_project() -> Option<str> needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
-    if !std.sys.Fs.exists(POWERSHELL)? { fail GitError { message: "jalankan `aorta gui` di dalam folder proyek" } }
+/// dibatalkan, oleh pengguna atau `cancelled`.
+pub fn pick_project(cancelled: || -> bool) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, GitError } {
+    if !std.sys.Fs.exists(POWERSHELL)? { fail GitError { message: "dialog folder hanya ada di WSL; jalankan `aorta gui` di dalam folder proyek" } }
     let title = "Pilih folder proyek untuk Aorta"
     loop {
-        let shown = std.sys.Process.run(std.sys.argv_command([POWERSHELL, "-NoProfile", "-STA", "-Command", PICKER, title.clone()])) catch {
-            std.sys.Nonzero { .. } => fail GitError { message: "dialog folder Windows tidak bisa dibuka" }
-            _ => ?
-        }
+        let shown = run_agent(std.sys.argv_command([POWERSHELL, "-NoProfile", "-STA", "-Command", PICKER, title.clone()]), PICK_NS, { => cancelled() })?
+        if shown.end is .Cancelled | .TimedOut { return .None }
+        if shown.end != (End.Exited { exit: .Code { code: 0 } }) { fail GitError { message: "dialog folder Windows tidak bisa dibuka" } }
         let picked = shown.stdout.trim().clone()
         if picked.is_empty() { return .None }
         let path = std.sys.Process.run(std.sys.argv_command(["wslpath", "-u", picked])) catch {
@@ -55,24 +57,14 @@ pub fn pick_project() -> Option<str> needs { std.sys.Process, std.sys.Fs } fails
     }
 }
 
-/// Membuka jendela untuk `start`, atau untuk proyek terakhir jika kosong, lalu mengikuti pergantian
-/// proyek sampai jendelanya ditutup.
-pub fn run_gui(start: Option<str>) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, GitError } {
-    let home = std.sys.Env.var_non_empty("HOME") ?? "."
-    let file = projects_path(home)
-    let known = recent_projects(file)
+/// Membuka jendela untuk `start`, atau untuk proyek terakhir jika kosong. Tanpa proyek sama sekali,
+/// jendela dimulai dari chat biasa.
+pub fn run_gui(start: Option<str>) -> u8 needs { ui.WindowHost, Frame, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    let data = data_dir(std.sys.Env.var_non_empty("HOME") ?? ".")
+    let known = recent_projects(projects_path(data))
     let repo = match start {
         .Some(r) => r.clone(),
-        .None => if known.is_empty() {
-            match pick_project()? { .Some(r) => r, .None => return 0 }
-        } else { known[0].clone() },
+        .None => if known.is_empty() { plain_home(data) } else { known[0].clone() },
     }
-    loop {
-        remember_project(file, repo)?
-        match run_desk(repo, recent_projects(file), std.path.join(data_dir(home), "font"))? {
-            .Closed { code } => return code,
-            .Switch { to: .Some(r) } => { repo = r }
-            .Switch { to: .None } => if pick_project()? is .Some(r) { repo = r },
-        }
-    }
+    run_desk(data, repo)?
 }

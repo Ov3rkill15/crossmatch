@@ -1,7 +1,7 @@
 namespace aorta
 
 priv fn sample_turn(id: i64, agent: str, message: i64) -> Turn {
-    Turn { id, task: "coba", agent: agent.clone(), prompt: "tulis fitur", status: "selesai", started_at: 1, ended_at: .Some(2), message }
+    Turn { id, task: "coba", agent: agent.clone(), prompt: "tulis fitur", status: "selesai", started_at: 1, ended_at: .Some(2), message, model: "" }
 }
 
 priv fn sample_review() -> Review { Review { task: "coba", commit: "abc", target: "main", diff: "+halo" } }
@@ -120,13 +120,44 @@ test "nama tugas dan waktu" {
     assert clock_text(3600 * 18 + 300, 25200) == "01.05"
 }
 
-test "berganti proyek ditolak selagi agent bekerja" {
+test "proyek, chat biasa, dan model dipilih dari jendela" {
     let s = pane_with(.None, 0)
-    s.projects = ["/repo", "/lain"]
+    s.board.places = [Place { repo: "/obrolan", active: 0 }, Place { repo: "/repo", active: 0 }, Place { repo: "/lain", active: 2 }]
+    s.board.crews = [Crew { agent: .Codex, model: "", models: [Model { id: "gpt-a", label: "GPT A" }], limits: [Limit { group: "", label: "5 jam", used: 60, resets: "" }], problem: "", checked: true }]
     let _ = react(mut s, .Query { text: "proyek" })
-    assert [ c.label.clone() for c in choices(s) ] == ["Proyek: buka folder lain", "Proyek: lain"]
-    assert react(mut s, .Command { index: 1 }) == [.Switch { to: .Some("/lain") }]
-    s.board.pending = [sample_turn(3, "claude", 3)]
-    assert react(mut s, .Project { to: .None }).is_empty()
-    assert !s.board.notice.is_empty()
+    let labels = [ c.label.clone() for c in choices(s) ]
+    assert labels.contains("Tambah proyek") && labels.contains("Chat biasa tanpa proyek") && labels.contains("Proyek: lain")
+    s.query = .None
+    assert press(pane_at(s), ["side", "places", "add", "project"]) == [.Ask { request: .AddProject }]
+    let _ = react(mut s, .Models { agent: .Codex })
+    assert s.tab == .Crew && s.picking == .Some(.Codex)
+    assert react(mut s, .UseModel { agent: .Codex, model: "gpt-a" }) == [.Ask { request: .UseModel { agent: .Codex, model: "gpt-a" } }]
+    assert s.picking is .None
+}
+
+test "tombol bingkai hanya ada jika Aorta menggambar bingkainya" {
+    let s = pane_with(.None, 0)
+    assert act_head(s).is_empty()
+    s.framed = true
+    assert act_head(s) == [.Frame { act: .Close }]
+}
+
+priv fn act_head(s: Pane) -> Vec<Todo> {
+    let state = Probe { pane: pane_at(s), sent: [] }
+    let scene = ui.Scene.open<Act>(1024, 1280.0, 800.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw_probe)
+    let id = ui.key("root").child("app").child("head").child("right").child("frame").index(2)
+    if scene.rect_of(id) is .None { return [] }
+    scene.input_with(mut state, .Activate { id }, draw_probe, on_probe)
+    state.sent.clone()
+}
+
+/// Salinan `s` untuk satu uji.
+priv fn pane_at(s: Pane) -> Pane {
+    let out = new_pane(s.board.repo)
+    out.board = s.board.clone()
+    out.tab = s.tab
+    out.framed = s.framed
+    out
 }

@@ -21,15 +21,17 @@ pub enum Act {
     Palette,
     Query { text: str },
     Command { index: u64 },
-    /// Panel kanan: perubahan atau memori.
-    Panel { changes: bool },
+    Panel { tab: Tab },
+    /// Membuka atau menutup daftar model agent.
+    Models { agent: Agent },
+    /// Memakai model untuk giliran berikutnya.
+    UseModel { agent: Agent, model: str },
     Merged { on: bool },
     EditNote { id: i64, text: str },
     NoteText { text: str },
     SaveNote,
     Send { request: Request },
-    /// Membuka proyek lain; `.None` memilih folder.
-    Project { to: Option<str> },
+    Frame { act: FrameAct },
     /// Menampilkan juga pesan sebelum yang terakhir.
     Older,
 }
@@ -43,8 +45,12 @@ pub enum Todo {
     FocusNote,
     CopyText { text: str },
     Paste,
-    Switch { to: Option<str> },
+    Frame { act: FrameAct },
 }
+
+/// Isi panel kanan.
+@derive(Eq, Copy)
+pub enum Tab { Changes, Notes, Crew }
 
 /// Catatan yang sedang diubah; `id` 0 berarti catatan baru.
 @derive(Eq)
@@ -56,14 +62,17 @@ pub struct Pane {
     /// Menu @ atau / ditutup dengan Escape sampai isinya berubah lagi.
     hushed: bool,
     query: Option<str>,
-    changes: bool,
+    tab: Tab,
+    /// Agent yang daftar modelnya terbuka.
+    picking: Option<Agent>,
     merged: bool,
     editing: Option<Editing>,
     /// Pesan lama di chat yang terbuka ikut ditampilkan.
     older: bool,
     board: Board,
-    /// Proyek yang bisa dibuka dari menu.
-    projects: Vec<str>,
+    /// Aorta menggambar bingkainya sendiri.
+    framed: bool,
+    maximized: bool,
     faces: Faces,
     now: i64,
     /// Selisih waktu setempat dari UTC dalam detik.
@@ -74,7 +83,7 @@ pub struct Pane {
 
 /// Jendela kosong untuk `repo`.
 pub fn new_pane(repo: str) -> Pane {
-    Pane { draft: new_draft(), hushed: false, query: .None, changes: true, merged: true, editing: .None, older: false, board: empty_board(repo), projects: [], faces: Faces {}, now: 0, zone: 0, step: 0 }
+    Pane { draft: new_draft(), hushed: false, query: .None, tab: .Changes, picking: .None, merged: true, editing: .None, older: false, board: empty_board(repo), framed: false, maximized: false, faces: Faces {}, now: 0, zone: 0, step: 0 }
 }
 
 /// Menu di atas kotak pesan.
@@ -141,16 +150,20 @@ pub fn choices(s: Pane) -> Vec<Choice> {
         Choice { label: "Chat baru", act: .Send { request: .Open { chat: .None } } },
         Choice { label: "Gabungkan semua agent dalam satu chat", act: .Merged { on: true } },
         Choice { label: "Pisahkan agent per kolom", act: .Merged { on: false } },
-        Choice { label: "Buka memori bersama", act: .Panel { changes: false } },
+        Choice { label: "Buka memori bersama", act: .Panel { tab: .Notes } },
         Choice { label: "Tambah catatan memori", act: .EditNote { id: 0, text: "" } },
-        Choice { label: "Lihat perubahan", act: .Panel { changes: true } },
+        Choice { label: "Lihat perubahan", act: .Panel { tab: .Changes } },
+        Choice { label: "Pilih model dan lihat pemakaian", act: .Panel { tab: .Crew } },
+        Choice { label: "Tambah proyek", act: .Send { request: .AddProject } },
     ]
     if s.board.detail is .Some(d) {
         all.push(Choice { label: "Hentikan agent di chat ini", act: .Send { request: .Stop { chat: .Some(d.task.clone()) } } })
     }
     all.push(Choice { label: "Hentikan semua agent", act: .Send { request: .Stop { chat: .None } } })
-    all.push(Choice { label: "Proyek: buka folder lain", act: .Project { to: .None } })
-    for p in s.projects { if p != s.board.repo { all.push(Choice { label: "Proyek: ${repo_name(p)}", act: .Project { to: .Some(p.clone()) } }) } }
+    for i in 0..s.board.places.len() {
+        let p = s.board.places[i]
+        if p.repo != s.board.repo { all.push(Choice { label: if i == 0 { "Chat biasa tanpa proyek" } else { "Proyek: ${repo_name(p.repo)}" }, act: .Send { request: .Visit { repo: p.repo.clone() } } }) }
+    }
     for c in s.board.chats { all.push(Choice { label: "Chat: ${c.title}", act: .Send { request: .Open { chat: .Some(c.task.clone()) } } }) }
     let q = std.text.lower((s.query.clone() ?? "").trim())
     let out: Vec<Choice> = [ Choice { label: c.label.clone(), act: c.act.clone() } for c in all if std.text.lower(c.label).contains(q) ]
@@ -204,16 +217,26 @@ pub fn react(mut s: Pane, move act: Act) -> Vec<Todo> {
             if index >= list.len() { return [.Focus] }
             react(mut s, list[index].act.clone())
         }
-        .Panel { changes } => {
-            s.changes = changes
+        .Panel { tab } => {
+            s.tab = tab
             []
         }
+        .Models { agent } => {
+            s.tab = .Crew
+            s.picking = if s.picking == .Some(agent) { .None } else { .Some(agent) }
+            []
+        }
+        .UseModel { agent, model } => {
+            s.picking = .None
+            [.Ask { request: .UseModel { agent, model } }]
+        }
+        .Frame { act } => [.Frame { act }],
         .Merged { on } => {
             s.merged = on
             []
         }
         .EditNote { id, text } => {
-            s.changes = false
+            s.tab = .Notes
             s.editing = .Some(Editing { id, text })
             [.FocusNote]
         }
@@ -228,16 +251,8 @@ pub fn react(mut s: Pane, move act: Act) -> Vec<Todo> {
             if e.text.trim().is_empty() { [] } else { [.Ask { request: .AddNote { text: e.text } }] }
         }
         .Send { request } => {
-            if request is .Open { .. } { return [.Ask { request }, .Focus] }
+            if request is .Open { .. } | .Visit { .. } { return [.Ask { request }, .Focus] }
             [.Ask { request }]
-        }
-        .Project { to } => {
-            // Berganti proyek menutup jendela ini, dan itu menghentikan agent-nya.
-            if !s.board.pending.is_empty() {
-                s.board.notice = "Tunggu agent selesai atau hentikan dulu sebelum berganti proyek"
-                return []
-            }
-            [.Switch { to }]
         }
         .Older => {
             s.older = true
@@ -282,38 +297,34 @@ priv fn pick(mut s: Pane, index: u64) -> Vec<Todo> {
     }
 }
 
-/// Bagaimana jendela berakhir.
-@derive(Eq)
-pub enum Ending {
-    /// Ditutup; 2 berarti jendelanya tidak bisa dibuka.
-    Closed { code: u8 },
-    /// Pengguna memilih proyek lain, atau `.None` untuk memilih folder.
-    Switch { to: Option<str> },
-}
-
-/// Membuka jendela untuk `repo` sampai ditutup. `projects` adalah proyek yang bisa dipilih, dan
-/// `fonts` folder berkas hurufnya.
-pub fn run_desk(repo: str, projects: Vec<str>, fonts: str) -> Ending needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+/// Membuka jendela untuk `repo` sampai ditutup dan mengembalikan kode keluarnya. `data` adalah
+/// folder data Aorta.
+pub fn run_desk(data: str, repo: str) -> u8 needs { ui.WindowHost, Frame, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     // Lingkungan hanya bisa dibaca di sini, bukan di pekerja.
     let queue = agent_queue()?
     let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
+    let framed = Frame.prefer() == 0
+    let zone = zone_now()
     let desk = new_desk(repo)
-    let ending: Ending = .Closed { code: 0 }
+    let code: u8 = 0
     scope {
-        let clerk = fork { serve_desk(desk, repo, queue) }
+        let clerk = fork { serve_desk(desk, data, repo, queue) }
+        let helper = fork { run_errands(desk, data, zone) }
         let team = fork { std.tasks.for_n_unordered(MAX_PARALLEL, MAX_PARALLEL) { _ => work(desk) } }
-        ending = show_pane(desk, signals, repo, projects, fonts)
+        code = show_pane(desk, signals, data, repo, framed, zone)
         // Pekerja menghentikan agent-nya, mencatat hasilnya, lalu juru tulis selesai.
         desk.closing.store(true, .Release)
         std.sync.Channel.close(desk.works)
+        std.sync.Channel.close(desk.errands)
         team.join()
+        helper.join()
         std.sync.Channel.close(desk.inbox)
         clerk.join()
     }
     release_desk(move desk)
     signals.close()?
-    if ending is .Closed { code: 2 } { std.sys.Stdio.eprintln("jendela tidak bisa dibuka; lihat bagian aplikasi desktop di README") }
-    ending
+    if code == 2 { std.sys.Stdio.eprintln("jendela tidak bisa dibuka; lihat bagian aplikasi desktop di README") }
+    code
 }
 
 /// Jeda paling lama sebelum jendela memeriksa kabar baru dan sinyal, saat diam dan saat ada agent
@@ -325,27 +336,36 @@ priv const BUSY_POLL_MS: u64 = 120
 priv const FONTS: [str; 3] = ["HankenGrotesk.ttf", "HankenGrotesk-SemiBold.ttf", "JetBrainsMono.ttf"]
 
 /// Menampilkan jendela sampai ditutup atau ada sinyal berhenti, misalnya Ctrl-C di terminal.
-priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, repo: str, projects: Vec<str>, fonts: str) -> Ending needs { ui.WindowHost, std.sys.Signals, std.sys.Clock, std.sys.Fs } {
+/// Jendela dibuka tersembunyi dulu jika bingkainya perlu dilepas.
+priv fn window_spec(visible: bool) -> ui.app.WindowSpec {
+    ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 1280.0, h: 800.0 }, min: .Some(ui.Size { w: 960.0, h: 600.0 }), visible } }
+}
+
+priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: str, framed: bool, zone: i64) -> u8 needs { ui.WindowHost, Frame, std.sys.Signals, std.sys.Clock, std.sys.Fs } {
     let r = ui.app.Runner.open<ui.app.Main, Act>()
     defer r.close()
     let pane = new_pane(repo)
-    let paths = [ std.path.join(fonts, name) for name in FONTS ]
+    let paths = [ std.path.join(data, "font/$name") for name in FONTS ]
     // Tanpa berkasnya, jendela memakai huruf bawaan sistem.
     if paths.all({ p => std.sys.Fs.exists(p) ?? false }) {
         for i in 0..paths.len() { r.font(ui.FACE_USER + i.to_u8(), paths[i]) }
         pane.faces = Faces { regular: ui.FACE_USER, semi: ui.FACE_USER + 1, mono: ui.FACE_USER + 2 }
     }
-    pane.zone = zone_now()
-    pane.projects = projects.clone()
+    pane.zone = zone
     let todo: Vec<Todo> = [.Focus]
     let opened = false
     let turned: u64 = 0
     loop {
-        if try { std.sys.Signals.wait(signals, .Some(0))? is .Some(_) } catch { std.sys.IoError { .. } => true } { return .Closed { code: 0 } }
+        if try { std.sys.Signals.wait(signals, .Some(0))? is .Some(_) } catch { std.sys.IoError { .. } => true } { return 0 }
         let fresh = desk.board.with { b => if b.rev != pane.board.rev { Option<Board>.Some(b.clone()) } else { Option<Board>.None } }
         if move fresh is .Some(b) {
             if last_message(b) != last_message(pane.board) { pane.older = false }
+            if b.repo != pane.board.repo { pane.editing = .None }
             pane.board = b
+            r.invalidate_all()
+        }
+        if pane.framed && (Frame.maximized() == 1) != pane.maximized {
+            pane.maximized = !pane.maximized
             r.invalidate_all()
         }
         let now = std.sys.Clock.now()
@@ -362,12 +382,16 @@ priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, repo: str, project
             pane.now = wall
             r.invalidate_all()
         }
-        let more = r.next(mut pane, { s, mut sh => sh.window(ui.app.MAIN, "Aorta - ${repo_name(s.board.repo)}", 1280.0, 800.0) }, { _w, s, mut v => draw_pane(s, mut v) }, { mut s, move act, mut cmds =>
+        let more = r.next(mut pane, { s, mut sh => sh.window_with(ui.app.MAIN, if s.board.plain { "Aorta - chat biasa" } else { "Aorta - ${repo_name(s.board.repo)}" }, window_spec(!framed || opened)) }, { _w, s, mut v => draw_pane(s, mut v) }, { mut s, move act, mut cmds =>
             for t in react(mut s, move act) { plan(mut cmds, t, mut todo) }
         })
-        if !opened && !r.is_open(ui.app.MAIN) { return .Closed { code: if more { 2 } else { 0 } } }
+        if !opened && !r.is_open(ui.app.MAIN) { return if more { 2 } else { 0 } }
+        if !opened && framed {
+            pane.framed = Frame.strip() == 0
+            r.invalidate_all()
+        }
         opened = true
-        if !more { return .Closed { code: 0 } }
+        if !more { return 0 }
         let handle = r.window_handle(ui.app.MAIN)
         let rest = todo
         todo = []
@@ -385,7 +409,12 @@ priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, repo: str, project
                     }
                     r.invalidate_all()
                 }
-                .Switch { to } => return .Switch { to: to.clone() },
+                .Frame { act } => match act {
+                    .Minimize => { let _ = Frame.minimize() }
+                    .Maximize => { let _ = Frame.maximize() }
+                    .Drag { direction } => { let _ = Frame.drag(direction) }
+                    .Close => return 0,
+                },
                 .FocusQuery | .FocusNote => {}
             }
         }
@@ -416,6 +445,6 @@ priv fn plan(mut cmds: ui.Cmds<Act>, t: Todo, mut later: Vec<Todo>) {
         .Focus => cmds.focus(draft_id()),
         .FocusQuery => cmds.focus(query_id()),
         .FocusNote => cmds.focus(note_id()),
-        .Ask { .. } | .CopyText { .. } | .Paste | .Switch { .. } => later.push(t.clone()),
+        .Ask { .. } | .CopyText { .. } | .Paste | .Frame { .. } => later.push(t.clone()),
     }
 }

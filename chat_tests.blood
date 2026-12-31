@@ -2,6 +2,7 @@ namespace aorta
 
 test "sebutan agent dibaca menurut urutan" {
     assert mentioned("@codex, buat tes. @claude: bantu, @codex lagi") == [.Codex, .Claude]
+    assert mentioned("@antigravity dan @agy") == [.Antigravity]
     assert mentioned("email a@claude.ai dan @claudette").is_empty()
     assert plain_text("@claude tulis\nfitur") == "tulis fitur"
 }
@@ -14,7 +15,7 @@ test "usulan memori dipisahkan dari jawaban" {
 
 test "perintah memuat memori dan ucapan terbaru, dan tetap muat di satu argumen" {
     let long: Vec<Said> = [ Said { who: "Codex", text: "$i ${std.text.repeat("é", 5000)}" } for i in 0..40u64 ]
-    let p = chat_prompt(.Claude, ["aturan satu"], long, std.text.repeat("x", 90_000))
+    let p = chat_prompt(.Claude, false, ["aturan satu"], long, std.text.repeat("x", 90_000))
     assert p.contains("- aturan satu") && p.contains("[Codex]\n39 ") && !p.contains("[Codex]\n0 ")
     assert p.len() < 128 * 1024
 }

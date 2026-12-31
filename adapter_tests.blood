@@ -31,16 +31,21 @@ priv fn run_sh(script: str, limit_ns: u64) -> AgentRun needs { std.sys.Process, 
 test "perintah tiap agent menjaga prompt tetap satu argumen" {
     let prompt = "satu; rm -rf \"dua\""
     for agent in [Agent.Claude, Agent.Codex, Agent.Antigravity] {
-        let cmd = agent_command(agent, .Read, prompt, "/w")
+        let cmd = agent_command(agent, .Read, "m", prompt, "/w")
         assert cmd.cwd == "/w"
         assert cmd.args[cmd.args.len() - 1] == prompt
     }
 }
 
 test "akses ubah tidak pernah melewati izin atau sandbox CLI" {
-    assert agent_command(.Claude, .Edit, "x", "").args == ["--permission-mode", "acceptEdits", "--allowedTools", "Bash(blood check),Bash(blood check *),Bash(blood test),Bash(blood test *)", "-p", "x"]
-    assert agent_command(.Codex, .Edit, "x", "").args == ["exec", "--color", "never", "--sandbox", "workspace-write", "--", "x"]
-    assert agent_command(.Antigravity, .Edit, "x", "").args == ["--no-server", "--sandbox", "--mode", "accept-edits", "--settings", AGY_SETTINGS, "-p", "x"]
+    assert agent_command(.Claude, .Edit, "", "x", "").args == ["--permission-mode", "acceptEdits", "--allowedTools", "Bash(blood check),Bash(blood check *),Bash(blood test),Bash(blood test *)", "-p", "x"]
+    assert agent_command(.Codex, .Edit, "", "x", "").args == ["exec", "--color", "never", "--sandbox", "workspace-write", "--", "x"]
+    assert agent_command(.Antigravity, .Edit, "", "x", "").args == ["--no-server", "--sandbox", "--mode", "accept-edits", "--settings", AGY_SETTINGS, "-p", "x"]
+}
+
+test "model pilihan disisipkan sebelum prompt" {
+    assert agent_command(.Codex, .Read, "gpt-a", "x", "").args == ["exec", "--model", "gpt-a", "--color", "never", "--sandbox", "read-only", "--skip-git-repo-check", "--", "x"]
+    assert agent_command(.Claude, .Read, "opus", "x", "").args == ["--model", "opus", "--permission-mode", "manual", "-p", "x"]
 }
 
 test "nama agent yang tidak dikenal ditolak" {
