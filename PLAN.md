@@ -38,7 +38,7 @@ Di luar MVP: desktop, mobile, browser bawaan, integrasi Slack atau Linear.
 - [x] 2. Tiga agent. Selesai jika tiga worktree berjalan tanpa saling menimpa.
 - [x] 3. Antrean tes. Selesai jika hanya satu compiler aktif pada satu waktu.
 - [x] 4. Gabung hasil: persetujuan, merge, konflik. Selesai jika tidak ada merge tanpa persetujuan.
-- [ ] 5. Rilis: README, tes, CI, lisensi. Selesai jika orang lain bisa memasang dan menjalankannya.
+- [x] 5. Rilis: README, tes, CI, lisensi. Selesai jika orang lain bisa memasang dan menjalankannya.
 
 Jika tahap 0 gagal: berhenti dan tawarkan alternatif (misalnya versi Rust atau TypeScript lebih dulu).
 
@@ -55,3 +55,5 @@ Berhenti dan tanya hanya kalau: Blood tidak bisa menjalankan proses, tes tetap g
 - 2026-12-31, tahap 2 selesai. Pemilik mengizinkan perubahan file otomatis: `acceptEdits` di Claude Code, `accept-edits` plus `--sandbox` di Antigravity. Claude Code, Codex, dan Antigravity berjalan bersamaan (12 detik) dan masing-masing hanya mengubah worktree sendiri. Paling banyak 3 agent sekaligus. Ctrl-C menghentikan semuanya. Riwayat disimpan di `.aorta/riwayat.db`.
 - 2026-12-31, tahap 3 selesai. Pembungkus `blood` di PATH agent mengantre lewat `flock`; tes membuktikan tiga agent hanya menjalankan satu compiler pada satu waktu, sedangkan tanpa antrean mereka tumpang tindih. Hasil `bench/antrean.sh` (3 agent, tiap agent `check`, `test`, `build`; 3 putaran): RAM puncak rata-rata turun dari 4.046 MiB ke 1.496 MiB (63% lebih rendah), waktu total naik dari 61 ke 87 detik (42% lebih lama). Antrean menghemat RAM dengan bayaran waktu.
 - 2026-12-31, tahap 4 selesai. `aorta merge` hanya berjalan setelah pengguna mengetik nama tugas di terminal, dan hanya commit yang ditampilkan yang digabung. Bentrok dibatalkan tanpa mengubah folder utama.
+- 2026-12-31, uji tiga CLI asli di proyek Blood kecil. Codex menjalankan `blood test` lewat antrean dan lolos. Claude Code dan Antigravity mengubah file, tetapi izin bawaan menolak perintah `blood` mereka. Jadi antrean dengan agent asli baru terbukti untuk Codex; pengukuran RAM di atas memakai tiga proses compiler, bukan tiga agent. Menambah izin `blood check` dan `blood test` menunggu keputusan pemilik.
+- 2026-12-31, tahap 5 selesai di komputer lokal. Klon baru dengan folder home kosong lolos `check`, `lint`, 27 tes, dan `build`. `aorta tui` dicoba di terminal semu, termasuk sampai menggabungkan tugas. Alur kerja CI sudah ditulis tetapi belum pernah berjalan, karena belum ada push.
