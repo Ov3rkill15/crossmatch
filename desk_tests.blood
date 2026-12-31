@@ -34,7 +34,7 @@ test "jendela hanya menggabungkan commit yang ditampilkan" {
         let desk = new_desk(repo)
         scope {
             let clerk = fork { serve_desk(desk, repo, AgentQueue { env: .None, bypassed: false }) }
-            ask(desk, .Open { task: "tugas" })
+            ask(desk, .Open { chat: .Some("tugas") })
             let opened = wait_board(desk, { b => b.detail is .Some(_) })
             // Belum ditinjau, jadi belum bisa digabung.
             ask(desk, .Merge { commit: "apa saja" })
@@ -86,7 +86,7 @@ test "menutup jendela menghentikan agent dan mencatatnya" {
             scope {
                 let worker = fork { work(desk) }
                 let _ = desk.works.try_send(Work { id, cmd: sh("sleep 30"), limit_ns: 60_000_000_000 })
-                began = wait_board(desk, { b => b.cards.len() == 1 && b.cards[0].active })
+                began = wait_board(desk, { b => b.pending.len() == 1 && b.pending[0].status == "berjalan" })
                 desk.closing.store(true, .Release)
                 std.sync.Channel.close(desk.works)
                 worker.join()
@@ -95,10 +95,68 @@ test "menutup jendela menghentikan agent dan mencatatnya" {
             clerk.join()
         }
         release_desk(move desk)
-        assert began.cards.len() == 1 && began.cards[0].active
+        assert began.pending.len() == 1
         assert std.sys.Clock.now() - start < 10_000_000_000
         provide { sql.sqlite.Open(store_path(repo), sql.sqlite.OpenOptions {}) } {
             assert recent_tasks(1)?[0].status == "dibatalkan"
         }
+    }
+}
+
+/// Menerima giliran berikutnya sebagai pengganti pekerja, tanpa menjalankan agent-nya, lalu
+/// menjawab `output`. Mengembalikan perintah yang diterima agent.
+priv fn play(desk: Desk, output: str, file: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let job = desk.works.recv() catch { std.sync.ChannelClosed {} => return "" }
+    let _ = desk.inbox.try_send(.Began { id: job.id })
+    if !file.is_empty() { std.sys.write_text(std.path.join(job.cmd.cwd, file), "isi\n")? }
+    let _ = desk.inbox.try_send(.Ended { id: job.id, status: "selesai", output: output.clone() })
+    job.cmd.args[job.cmd.args.len() - 1].clone()
+}
+
+test "agent di satu chat bergiliran, saling membaca, dan memakai memori" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let repo = tmp.path()
+        test_repo(repo)?
+        let prompts: Vec<str> = []
+        let seen: Vec<Board> = []
+        let desk = new_desk(repo)
+        scope {
+            let clerk = fork { serve_desk(desk, repo, AgentQueue { env: .None, bypassed: false }) }
+            ask(desk, .Send { chat: .None, text: "@claude tulis fitur, @agy tinjau", agents: [.Claude, .Antigravity] })
+            seen.push(wait_board(desk, { b => b.pending.len() == 2 }))
+            let first = try { play(desk, "fitur jadi\nMEMORI: rupiah bulat", "baru.txt")? } catch { std.sys.IoError { .. } => "" }
+            let second = try { play(desk, "sudah bagus", "")? } catch { std.sys.IoError { .. } => "" }
+            let done = wait_board(desk, { b => b.pending.is_empty() && b.chats.len() == 1 })
+            seen.push(done.clone())
+            if done.detail is .Some(d) {
+                ask(desk, .Decide { id: d.replies[0].turn.id, text: "rupiah bulat", kept: true })
+                seen.push(wait_board(desk, { b => b.notes.len() == 1 }))
+                ask(desk, .Send { chat: .Some(d.task.clone()), text: "lanjut", agents: [.Codex] })
+                let third = try { play(desk, "lanjutannya", "")? } catch { std.sys.IoError { .. } => "" }
+                prompts = [first, second, third]
+            }
+            let _ = wait_board(desk, { b => b.pending.is_empty() })
+            // Giliran yang masih menunggu saat jendela ditutup dicatat sebagai batal.
+            desk.closing.store(true, .Release)
+            std.sync.Channel.close(desk.works)
+            std.sync.Channel.close(desk.inbox)
+            clerk.join()
+        }
+        release_desk(move desk)
+        // Keduanya dicatat, dan yang kedua menunggu yang pertama.
+        assert seen[0].pending[1].status == "menunggu"
+        assert prompts.len() == 3
+        assert !prompts[0].contains("fitur jadi")
+        assert prompts[1].contains("fitur jadi")
+        assert !prompts[1].contains("- rupiah bulat")
+        assert prompts[2].contains("- rupiah bulat") && prompts[2].contains("sudah bagus")
+        let .Some(d) = seen[1].detail else { assert false; return }
+        assert d.replies.len() == 2 && d.replies[0].turn.message == d.replies[1].turn.message
+        assert d.replies[0].touched == [Touched { path: "baru.txt", added: 1, removed: 0 }]
+        assert d.replies[1].touched.is_empty()
+        assert d.replies[0].text == "fitur jadi" && d.replies[0].proposals.len() == 1
+        assert seen[2].notes[0].author == "Claude Code"
     }
 }

@@ -1,0 +1,99 @@
+/// Kotak pesan beberapa baris: isi, kursor, dan riwayat urungnya.
+namespace aorta
+
+/// Perubahan di kotak pesan.
+@derive(Eq)
+pub enum Edit {
+    Insert { text: str },
+    Back,
+    Delete,
+    Left { extend: bool },
+    Right { extend: bool },
+    Home { extend: bool },
+    End { extend: bool },
+    Up { extend: bool },
+    Down { extend: bool },
+    All,
+    Undo,
+    Redo,
+}
+
+pub struct Draft {
+    doc: ui.doc.Document,
+    sel: ui.doc.Selection,
+}
+
+pub fn new_draft() -> Draft { Draft { doc: ui.doc.Document.new("", ui.doc.HistoryLimit {}), sel: ui.doc.Selection {} } }
+
+pub fn draft_text(d: Draft) -> str { d.doc.to_str() }
+
+/// Kursor dan ujung seleksi.
+pub fn draft_selection(d: Draft) -> ui.doc.Selection { d.sel }
+
+/// Mengganti seluruh isi.
+pub fn set_draft(mut d: Draft, text: str) {
+    edit_draft(mut d, .All)
+    edit_draft(mut d, .Insert { text: text.clone() })
+}
+
+pub fn edit_draft(mut d: Draft, move edit: Edit) {
+    let text = draft_text(d)
+    let sel = draft_selection(d)
+    let at = sel.caret
+    match move edit {
+        .Insert { text: added } => replace(mut d, sel, printable(added)),
+        .Back => if !sel.is_empty() { replace(mut d, sel, "") } else if at > 0 {
+            replace(mut d, ui.doc.Selection { anchor: std.text.prev_grapheme(text, at), caret: at }, "")
+        },
+        .Delete => if !sel.is_empty() { replace(mut d, sel, "") } else if at < text.len() {
+            replace(mut d, ui.doc.Selection { anchor: at, caret: std.text.next_grapheme(text, at) }, "")
+        },
+        .Left { extend } => go(mut d, if !extend && !sel.is_empty() { sel.start() } else if at > 0 { std.text.prev_grapheme(text, at) } else { 0 }, extend),
+        .Right { extend } => go(mut d, if !extend && !sel.is_empty() { sel.end() } else if at < text.len() { std.text.next_grapheme(text, at) } else { at }, extend),
+        .Home { extend } => go(mut d, line_start(text, at), extend),
+        .End { extend } => go(mut d, line_end(text, at), extend),
+        .Up { extend } => {
+            let start = line_start(text, at)
+            let to = if start == 0 { 0 } else {
+                let above = line_start(text, start - 1)
+                std.text.floor_char_boundary(text, std.num.min(above + (at - start), start - 1))
+            }
+            go(mut d, to, extend)
+        }
+        .Down { extend } => {
+            let end = line_end(text, at)
+            let to = if end == text.len() { end } else {
+                std.text.floor_char_boundary(text, std.num.min(end + 1 + (at - line_start(text, at)), line_end(text, end + 1)))
+            }
+            go(mut d, to, extend)
+        }
+        .All => { d.sel = ui.doc.Selection { anchor: 0, caret: text.len() } }
+        .Undo => apply(mut d, .Undo),
+        .Redo => apply(mut d, .Redo),
+    }
+}
+
+priv fn replace(mut d: Draft, selection: ui.doc.Selection, text: str) {
+    apply(mut d, .Replace { selection, text: text.clone() })
+}
+
+priv fn apply(mut d: Draft, move edit: ui.doc.Edit) {
+    let rev = d.doc.rev()
+    if d.doc.apply(rev, edit) is .Some(_) { go(mut d, d.doc.last_caret() ?? 0, false) }
+}
+
+priv fn go(mut d: Draft, to: u64, extend: bool) {
+    d.sel = ui.doc.Selection { anchor: if extend { d.sel.anchor } else { to }, caret: to }
+}
+
+priv fn line_start(text: str, at: u64) -> u64 {
+    let i = at
+    while i > 0 && text.byte(i - 1) != '\n' { i -= 1 }
+    i
+}
+
+priv fn line_end(text: str, at: u64) -> u64 {
+    let i = at
+    while i < text.len() && text.byte(i) != '\n' { i += 1 }
+    i
+}

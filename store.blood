@@ -15,7 +15,11 @@ pub struct Record {
 /// Menyiapkan tabel jika belum ada.
 pub fn prepare_store() needs { sql.Db } fails { sql.Error } {
     sql.exec_script("CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, task TEXT NOT NULL, agent TEXT NOT NULL, prompt TEXT NOT NULL, status TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER);
-CREATE TABLE IF NOT EXISTS outputs(task_id INTEGER PRIMARY KEY, text TEXT NOT NULL)")?
+CREATE TABLE IF NOT EXISTS outputs(task_id INTEGER PRIMARY KEY, text TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS turns(task_id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS changes(task_id INTEGER NOT NULL, path TEXT NOT NULL, added INTEGER NOT NULL, removed INTEGER NOT NULL, PRIMARY KEY(task_id, path));
+CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, text TEXT NOT NULL, author TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS decisions(task_id INTEGER NOT NULL, text TEXT NOT NULL, kept INTEGER NOT NULL, PRIMARY KEY(task_id, text))")?
 }
 
 /// Mencatat `job` sebagai berjalan sejak `now` (detik Unix) dan mengembalikan id-nya.
@@ -51,5 +55,73 @@ pub fn status_text(end: End) -> str {
         .Exited { .. } => "gagal",
         .TimedOut => "batas waktu",
         .Cancelled => "dibatalkan",
+    }
+}
+
+/// Satu giliran agent di sebuah chat. Giliran dari pesan yang sama punya `message` yang sama.
+@derive(sql.Row, Eq)
+pub struct Turn {
+    id: i64,
+    task: str,
+    agent: str,
+    prompt: str,
+    status: str,
+    started_at: i64,
+    ended_at: Option<i64>,
+    message: i64,
+}
+
+/// Paling banyak `limit` giliran, dari yang terbaru. Tugas dari baris perintah ikut sebagai chat.
+pub fn recent_turns(limit: i64) -> Vec<Turn> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT t.id, t.task, t.agent, t.prompt, t.status, t.started_at, t.ended_at, COALESCE(m.message_id, t.id) AS message FROM tasks t LEFT JOIN turns m ON m.task_id = t.id ORDER BY t.id DESC LIMIT $limit".query_as<Turn>()?
+}
+
+/// Mencatat bahwa giliran `id` menjawab pesan `message`.
+pub fn record_turn(id: i64, message: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT OR REPLACE INTO turns(task_id, message_id) VALUES($id, $message)".exec()?
+}
+
+/// Mencatat berkas yang diubah giliran `id`.
+pub fn record_touched(id: i64, files: Vec<Touched>) needs { sql.Db } fails { sql.Error } {
+    for f in files {
+        let _ = sql"INSERT OR REPLACE INTO changes(task_id, path, added, removed) VALUES($id, ${f.path}, ${f.added}, ${f.removed})".exec()?
+    }
+}
+
+pub fn touched_of(id: i64) -> Vec<Touched> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT path, added, removed FROM changes WHERE task_id = $id ORDER BY path".query_as<Touched>()?
+}
+
+/// Satu catatan memori bersama.
+@derive(sql.Row, Eq)
+pub struct Note { id: i64, text: str, author: str }
+
+pub fn all_notes() -> Vec<Note> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, text, author FROM notes ORDER BY id".query_as<Note>()?
+}
+
+pub fn add_note(text: str, author: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT INTO notes(text, author) VALUES($text, $author)".exec()?
+}
+
+pub fn change_note(id: i64, text: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE notes SET text = $text WHERE id = $id".exec()?
+}
+
+pub fn drop_note(id: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM notes WHERE id = $id".exec()?
+}
+
+/// Mencatat keputusan pengguna atas usulan `text` dari giliran `id`.
+pub fn decide(id: i64, text: str, kept: bool) needs { sql.Db } fails { sql.Error } {
+    let value: i64 = if kept { 1 } else { 0 }
+    let _ = sql"INSERT OR REPLACE INTO decisions(task_id, text, kept) VALUES($id, $text, $value)".exec()?
+}
+
+/// Keputusan atas usulan `text`, atau `.None` jika belum diputuskan.
+pub fn decision(id: i64, text: str) -> Option<bool> needs { sql.Db } fails { sql.Error } {
+    match sql"SELECT kept FROM decisions WHERE task_id = $id AND text = $text".scalar_opt<i64>()? {
+        .Some(k) => .Some(k == 1),
+        .None => .None,
     }
 }

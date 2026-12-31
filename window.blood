@@ -1,221 +1,308 @@
-/// Jendela Aorta: memberi tugas, melihat status dan perubahannya, dan menyetujui penggabungan.
+/// Jendela Aorta: chat bersama beberapa agent, memori, dan persetujuan penggabungan.
+/// Gambarnya ada di `view.blood`.
 namespace aorta
-
-priv const AGENTS: [str; 3] = ["claude", "codex", "agy"]
 
 /// Yang terjadi di jendela.
 @derive(Eq)
 pub enum Act {
-    PickAgent { index: u64 },
-    Task { text: str },
-    Prompt { text: str },
-    Minutes { text: str },
+    Type { edit: Edit },
+    /// Enter di kotak pesan: memilih isi menu yang terbuka, atau mengirim.
     Submit,
+    /// Menambah `text` di kursor, misalnya "@" untuk membuka menu agent.
+    Put { text: str },
+    /// Memilih isi menu ke-`index`.
+    Pick { index: u64 },
+    Copy,
+    Cut,
+    Paste,
+    CopyText { text: str },
+    /// Menutup lapisan teratas.
+    Escape,
+    Palette,
+    Query { text: str },
+    Command { index: u64 },
+    /// Panel kanan: perubahan atau memori.
+    Panel { changes: bool },
+    Merged { on: bool },
+    EditNote { id: i64, text: str },
+    NoteText { text: str },
+    SaveNote,
     Send { request: Request },
+    /// Membuka proyek lain; `.None` memilih folder.
+    Project { to: Option<str> },
+    /// Menampilkan juga pesan sebelum yang terakhir.
+    Older,
 }
 
-/// Isi formulir dan salinan `Board` terakhir.
+/// Yang harus dikerjakan di luar gambar.
+@derive(Eq)
+pub enum Todo {
+    Ask { request: Request },
+    Focus,
+    FocusQuery,
+    FocusNote,
+    CopyText { text: str },
+    Paste,
+    Switch { to: Option<str> },
+}
+
+/// Catatan yang sedang diubah; `id` 0 berarti catatan baru.
+@derive(Eq)
+pub struct Editing { id: i64, text: str }
+
+/// Keadaan jendela dan salinan `Board` terakhir.
 pub struct Pane {
-    agent: u64,
-    task: str,
-    prompt: str,
-    minutes: str,
-    error: str,
+    draft: Draft,
+    /// Menu @ atau / ditutup dengan Escape sampai isinya berubah lagi.
+    hushed: bool,
+    query: Option<str>,
+    changes: bool,
+    merged: bool,
+    editing: Option<Editing>,
+    /// Pesan lama di chat yang terbuka ikut ditampilkan.
+    older: bool,
     board: Board,
+    /// Proyek yang bisa dibuka dari menu.
+    projects: Vec<str>,
+    faces: Faces,
+    now: i64,
+    /// Selisih waktu setempat dari UTC dalam detik.
+    zone: i64,
+    /// Langkah putaran tanda berjalan.
+    step: u64,
 }
 
 /// Jendela kosong untuk `repo`.
 pub fn new_pane(repo: str) -> Pane {
-    Pane {
-        agent: 0,
-        task: "",
-        prompt: "",
-        minutes: "10",
-        error: "",
-        board: Board { rev: 0, repo: repo.clone(), branch: "", cards: [], detail: .None, notice: "" },
-    }
+    Pane { draft: new_draft(), hushed: false, query: .None, changes: true, merged: true, editing: .None, older: false, board: empty_board(repo), projects: [], faces: Faces {}, now: 0, zone: 0, step: 0 }
 }
 
-/// Mengubah `s` dan mengembalikan permintaan untuk juru tulis, jika ada.
-pub fn react(mut s: Pane, move act: Act) -> Option<Request> {
+/// Menu di atas kotak pesan.
+@derive(Eq, Copy)
+pub enum Menu { Closed, Agents, Templates }
+
+/// Contoh perintah di menu "/".
+pub const TEMPLATES: [(str, str); 4] = [
+    ("Bagi tugas ke semua agent", "@claude tulis fiturnya, @codex buat tesnya, @agy tinjau hasilnya: "),
+    ("Minta tinjauan", "@agy tinjau perubahan terakhir"),
+    ("Perbaiki tes yang gagal", "@codex perbaiki tes yang gagal"),
+    ("Jelaskan perubahan ini", "@claude jelaskan perubahan ini dengan singkat"),
+]
+
+pub const AGENTS: [Agent; 3] = [.Claude, .Codex, .Antigravity]
+
+/// Menu yang terbuka menurut isi kotak pesan.
+pub fn menu_of(s: Pane) -> Menu {
+    if s.hushed { return .Closed }
+    let text = draft_text(s.draft)
+    if text == "/" { return .Templates }
+    if tag_start(text, draft_selection(s.draft).caret) is .Some(_) { .Agents } else { .Closed }
+}
+
+/// Agent yang cocok dengan huruf setelah `@`.
+pub fn matching(s: Pane) -> Vec<Agent> {
+    let text = draft_text(s.draft)
+    let caret = draft_selection(s.draft).caret
+    let .Some(from) = tag_start(text, caret) else { return [] }
+    let typed = text[from + 1..caret]
+    [ a for a in AGENTS if agent_name(a).starts_with(typed) || std.text.lower(agent_label(agent_name(a))).starts_with(typed) ]
+}
+
+/// Awal `@kata` yang berakhir di kursor.
+priv fn tag_start(text: str, caret: u64) -> Option<u64> {
+    let i = caret
+    while i > 0 {
+        i -= 1
+        let b = text.byte(i)
+        if b == '@' { return if i == 0 || text.byte(i - 1) == ' ' || text.byte(i - 1) == '\n' { .Some(i) } else { .None } }
+        if b < 'a' || b > 'z' { return .None }
+    }
+    .None
+}
+
+/// Agent yang akan menerima pesan: yang disebut, atau yang terakhir menjawab di chat ini.
+pub fn targets(s: Pane) -> Vec<Agent> {
+    let named = mentioned(draft_text(s.draft))
+    if !named.is_empty() { return named }
+    if s.board.detail is .Some(d) {
+        if d.replies.len() > 0 {
+            if parse_agent(d.replies[d.replies.len() - 1].turn.agent) is .Some(a) { return [a] }
+        }
+    }
+    [.Claude]
+}
+
+/// Perintah di menu Ctrl+K.
+pub struct Choice { label: str, act: Act }
+
+/// Perintah yang cocok dengan pencarian, lalu chat yang judulnya cocok.
+pub fn choices(s: Pane) -> Vec<Choice> {
+    let all: Vec<Choice> = [
+        Choice { label: "Chat baru", act: .Send { request: .Open { chat: .None } } },
+        Choice { label: "Gabungkan semua agent dalam satu chat", act: .Merged { on: true } },
+        Choice { label: "Pisahkan agent per kolom", act: .Merged { on: false } },
+        Choice { label: "Buka memori bersama", act: .Panel { changes: false } },
+        Choice { label: "Tambah catatan memori", act: .EditNote { id: 0, text: "" } },
+        Choice { label: "Lihat perubahan", act: .Panel { changes: true } },
+    ]
+    if s.board.detail is .Some(d) {
+        all.push(Choice { label: "Hentikan agent di chat ini", act: .Send { request: .Stop { chat: .Some(d.task.clone()) } } })
+    }
+    all.push(Choice { label: "Hentikan semua agent", act: .Send { request: .Stop { chat: .None } } })
+    all.push(Choice { label: "Proyek: buka folder lain", act: .Project { to: .None } })
+    for p in s.projects { if p != s.board.repo { all.push(Choice { label: "Proyek: ${repo_name(p)}", act: .Project { to: .Some(p.clone()) } }) } }
+    for c in s.board.chats { all.push(Choice { label: "Chat: ${c.title}", act: .Send { request: .Open { chat: .Some(c.task.clone()) } } }) }
+    let q = std.text.lower((s.query.clone() ?? "").trim())
+    let out: Vec<Choice> = [ Choice { label: c.label.clone(), act: c.act.clone() } for c in all if std.text.lower(c.label).contains(q) ]
+    out.truncate(std.num.min(out.len(), 9))
+    out
+}
+
+/// Mengubah `s` dan mengembalikan yang harus dikerjakan di luar gambar.
+pub fn react(mut s: Pane, move act: Act) -> Vec<Todo> {
     match move act {
-        .PickAgent { index } => { s.agent = index; .None }
-        .Task { text } => { s.task = text; .None }
-        .Prompt { text } => { s.prompt = text; .None }
-        .Minutes { text } => { s.minutes = text; .None }
-        .Send { request } => .Some(request),
+        .Type { edit } => {
+            s.hushed = false
+            edit_draft(mut s.draft, edit)
+            []
+        }
+        .Put { text } => {
+            s.hushed = false
+            edit_draft(mut s.draft, .Insert { text })
+            [.Focus]
+        }
         .Submit => submit(mut s),
-    }
-}
-
-priv fn submit(mut s: Pane) -> Option<Request> {
-    let task = s.task.trim()
-    let prompt = s.prompt.trim()
-    let minutes = std.num.parse_u64(s.minutes.trim()) ?? 0
-    s.error = if !valid_task(task) {
-        "Nama tugas: huruf kecil, angka, atau -, paling panjang 40"
-    } else if prompt.is_empty() {
-        "Tulis perintah untuk agent"
-    } else if minutes == 0 || minutes > 60 {
-        "Batas waktu 1 sampai 60 menit"
-    } else {
-        ""
-    }
-    if !s.error.is_empty() { return .None }
-    let .Some(agent) = parse_agent(AGENTS[s.agent]) else { return .None }
-    s.task = ""
-    s.prompt = ""
-    .Some(.Start { job: Job { agent, task, prompt }, limit_ns: minutes * 60_000_000_000 })
-}
-
-pub fn draw_pane(s: Pane, mut v: ui.View<Act>) {
-    let t = ui.Theme.dark()
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
-    let title = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) })
-    let muted = v.style(ui.Style { color: .Some(t.muted) })
-    v.col("root", ui.Box { h: .Fill, gap: 16.0, style: root }) { mut v =>
-        v.row("head", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
-            v.text("title", "Aorta", title)
-            v.text("repo", "${s.board.repo}  (${s.board.branch})", muted)
+        .Pick { index } => pick(mut s, index),
+        .Copy => [.CopyText { text: selected(s) }],
+        .Cut => {
+            let text = selected(s)
+            if !text.is_empty() { edit_draft(mut s.draft, .Back) }
+            [.CopyText { text }]
         }
-        v.row("body", ui.Box { h: .Fill, gap: 20.0 }) { mut v =>
-            v.col("side", ui.Box { w: .Fixed { pt: 340.0 }, h: .Fill, gap: 16.0 }) { mut v =>
-                draw_form(s, mut v)
-                draw_cards(s, mut v)
+        .Paste => [.Paste],
+        .CopyText { text } => [.CopyText { text }],
+        .Escape => {
+            if s.query is .Some(_) {
+                s.query = .None
+                return [.Focus]
             }
-            v.col("main", ui.Box { h: .Fill, gap: 12.0 }) { mut v => draw_detail(s, mut v) }
+            if s.editing is .Some(_) { s.editing = .None } else if menu_of(s) != .Closed { s.hushed = true }
+            []
         }
-        v.text("foot", if s.board.notice.is_empty() { "Menutup jendela menghentikan agent yang dijalankan dari sini." } else { s.board.notice.clone() }, muted)
-    }
-}
-
-priv fn draw_form(s: Pane, mut v: ui.View<Act>) {
-    let t = ui.Theme.dark()
-    let card = v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), radius: 10.0, pad: ui.Insets.all(14.0) })
-    let field = v.style(ui.Style { bg: .Some(t.bg), border_w: 1.0, border: .Some(t.border), radius: 6.0, pad: ui.Insets.xy(10.0, 6.0) })
-    let muted = v.style(ui.Style { color: .Some(t.muted) })
-    let warn = v.style(ui.Style { color: .Some(REMOVED) })
-    v.col("form", ui.Box { style: card, gap: 8.0 }) { mut v =>
-        ui.kit.segments(mut v, "agent", ["Claude", "Codex", "Antigravity"], s.agent, 310.0, .Dark) { i => .PickAgent { index: i } }
-        v.text("l1", "Nama tugas", muted)
-        v.field("task", "contoh: perbaiki-login", s.task, ui.FieldSpec { style: field }) { move x => .Task { text: x } }
-        v.text("l2", "Perintah untuk agent", muted)
-        v.field("prompt", "contoh: rapikan README", s.prompt, ui.FieldSpec { style: field }) { move x => .Prompt { text: x } }
-        v.text("l3", "Batas waktu (menit)", muted)
-        v.field("minutes", "Batas waktu dalam menit", s.minutes, ui.FieldSpec { style: field }) { move x => .Minutes { text: x } }
-        if !s.error.is_empty() { v.text_box("error", s.error, .Fill, .Hug, warn) }
-        ui.kit.button(mut v, "start", "Jalankan", ui.kit.ButtonStyle { kind: .Primary, fill: true }, .Dark, .Submit)
-    }
-}
-
-priv fn draw_cards(s: Pane, mut v: ui.View<Act>) {
-    let t = ui.Theme.dark()
-    let muted = v.style(ui.Style { color: .Some(t.muted) })
-    v.scroll("cards", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
-        if s.board.cards.is_empty() { v.text("none", "Belum ada tugas", muted) }
-        for i in 0..s.board.cards.len() {
-            let card = s.board.cards[i]
-            let open = match s.board.detail { .Some(d) => d.card.task == card.task, .None => false }
-            let row = v.style(ui.Style {
-                bg: .Some(if open { ui.Color.over_srgb(t.surface, t.text, 0.10) } else { t.surface })
-                hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06))
-                radius: 8.0
-                pad: ui.Insets.xy(12.0, 9.0)
-            })
-            v.row(card.task, ui.Box { style: row, gap: 8.0, align: .Center }) { mut v =>
-                v.on_click(.Send { request: .Open { task: card.task.clone() } })
-                v.text("name", card.task, ui.StyleId.none())
-                v.text("agent", card.agent, muted)
-                v.space()
-                ui.kit.badge(mut v, "status", card.status, tone_of(card.status), .Dark)
+        .Palette => {
+            s.query = if s.query is .Some(_) { .None } else { .Some("") }
+            if s.query is .Some(_) { [.FocusQuery] } else { [.Focus] }
+        }
+        .Query { text } => {
+            let shut = s.query is .None
+            s.query = .Some(text)
+            if shut { [.FocusQuery] } else { [] }
+        }
+        .Command { index } => {
+            let list = choices(s)
+            s.query = .None
+            if index >= list.len() { return [.Focus] }
+            react(mut s, list[index].act.clone())
+        }
+        .Panel { changes } => {
+            s.changes = changes
+            []
+        }
+        .Merged { on } => {
+            s.merged = on
+            []
+        }
+        .EditNote { id, text } => {
+            s.changes = false
+            s.editing = .Some(Editing { id, text })
+            [.FocusNote]
+        }
+        .NoteText { text } => {
+            if s.editing is .Some(e) { s.editing = .Some(Editing { id: e.id, text }) }
+            []
+        }
+        .SaveNote => {
+            let .Some(e) = s.editing.clone() else { return [] }
+            s.editing = .None
+            if e.id != 0 { return [.Ask { request: .ChangeNote { id: e.id, text: e.text } }] }
+            if e.text.trim().is_empty() { [] } else { [.Ask { request: .AddNote { text: e.text } }] }
+        }
+        .Send { request } => {
+            if request is .Open { .. } { return [.Ask { request }, .Focus] }
+            [.Ask { request }]
+        }
+        .Project { to } => {
+            // Berganti proyek menutup jendela ini, dan itu menghentikan agent-nya.
+            if !s.board.pending.is_empty() {
+                s.board.notice = "Tunggu agent selesai atau hentikan dulu sebelum berganti proyek"
+                return []
             }
+            [.Switch { to }]
+        }
+        .Older => {
+            s.older = true
+            []
         }
     }
 }
 
-priv fn tone_of(status: str) -> ui.kit.BadgeTone {
-    match status {
-        "selesai" => .Ok,
-        "berjalan" | "menunggu" => .Link,
-        "gagal" => .Danger,
-        _ => .Warn,
-    }
+priv fn selected(s: Pane) -> str {
+    let sel = draft_selection(s.draft)
+    let text = draft_text(s.draft)
+    text[sel.start()..sel.end()].clone()
 }
 
-priv fn draw_detail(s: Pane, mut v: ui.View<Act>) {
-    let t = ui.Theme.dark()
-    let muted = v.style(ui.Style { color: .Some(t.muted) })
-    let .Some(d) = s.board.detail else {
-        v.text("empty", "Pilih tugas di kiri, atau jalankan yang baru.", muted)
-        return
-    }
-    let name = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
-    let box = v.style(ui.Style { bg: .Some(t.surface), radius: 8.0, pad: ui.Insets.all(12.0) })
-    let changed = match d.diff { .Some(lines) => !lines.is_empty(), .None => false }
-    v.row("bar", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-        v.text("name", d.card.task, name)
-        ui.kit.badge(mut v, "status", d.card.status, tone_of(d.card.status), .Dark)
-        // Di kiri, bukan di tempat tombol tinjau, supaya klik ganda tidak menyetujui tanpa membaca.
-        if d.review is .Some(r) {
-            if d.hidden == 0 {
-                ui.kit.button(mut v, "merge", "Setujui dan gabungkan ke ${r.target}", ui.kit.ButtonStyle { kind: .Primary }, .Dark, .Send { request: .Merge { commit: r.commit.clone() } })
+priv fn submit(mut s: Pane) -> Vec<Todo> {
+    if menu_of(s) == .Templates || (menu_of(s) == .Agents && !matching(s).is_empty()) { return pick(mut s, 0) }
+    let text = draft_text(s.draft).trim()
+    // Hanya sebutan agent, tanpa tugas.
+    if plain_text(text).is_empty() { return [] }
+    let agents = targets(s)
+    let chat: Option<str> = match s.board.detail { .Some(d) => .Some(d.task.clone()), .None => .None }
+    set_draft(mut s.draft, "")
+    [.Ask { request: .Send { chat, text, agents } }, .Focus]
+}
+
+priv fn pick(mut s: Pane, index: u64) -> Vec<Todo> {
+    match menu_of(s) {
+        .Closed => [],
+        .Templates => {
+            if index < TEMPLATES.len() { set_draft(mut s.draft, TEMPLATES[index].1) }
+            [.Focus]
+        }
+        .Agents => {
+            let list = matching(s)
+            let sel = draft_selection(s.draft)
+            if index < list.len() && tag_start(draft_text(s.draft), sel.caret) is .Some(from) {
+                for _ in 0..std.text.char_count(draft_text(s.draft)[from + 1..sel.caret]) { edit_draft(mut s.draft, .Back) }
+                edit_draft(mut s.draft, .Insert { text: "${agent_name(list[index])} " })
             }
-        }
-        v.space()
-        if d.card.active {
-            ui.kit.button(mut v, "stop", "Hentikan", ui.kit.ButtonStyle { kind: .Danger }, .Dark, .Send { request: .Stop { id: d.card.id } })
-        } else if d.review is .Some(_) {
-            ui.kit.button(mut v, "back", "Batal", ui.kit.ButtonStyle {}, .Dark, .Send { request: .Open { task: d.card.task.clone() } })
-        } else if changed {
-            ui.kit.button(mut v, "prepare", "Tinjau untuk digabung", ui.kit.ButtonStyle { kind: .Primary }, .Dark, .Send { request: .Prepare { task: d.card.task.clone() } })
-        } else if d.diff is .Some(_) {
-            ui.kit.button(mut v, "remove", "Hapus folder kerja", ui.kit.ButtonStyle {}, .Dark, .Send { request: .Remove { task: d.card.task.clone() } })
-        }
-    }
-    if d.hidden > 0 {
-        v.text_box("long", "${d.hidden} baris lagi tidak ditampilkan. Setujui perubahan sepanjang ini lewat terminal: aorta merge ${d.card.task}", .Fill, .Hug, muted)
-    }
-    v.scroll("text", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
-        if d.review is .None && !d.output.trim().is_empty() {
-            v.text("l1", "Laporan agent", muted)
-            v.text_box("output", d.output, .Fill, .Hug, box)
-        }
-        match d.diff {
-            .None => v.text("wait", if d.card.active || d.card.status == "berjalan" { "Agent masih bekerja. Perubahannya muncul setelah selesai." } else { "Folder kerjanya sudah dihapus." }, muted),
-            .Some(lines) => {
-                v.text("l2", if lines.is_empty() { "Tidak ada perubahan yang belum digabung" } else { "Perubahan" }, muted)
-                if !lines.is_empty() {
-                    v.col("diff", ui.Box { style: box }) { mut v =>
-                        for i in 0..lines.len() { draw_line(i, lines[i], mut v) }
-                    }
-                }
-            }
+            [.Focus]
         }
     }
 }
 
-/// Warna baris yang ditambah dan dihapus.
-priv const ADDED: ui.Color = ui.Color.from_rgb(0x7ee787, 1.0)
-priv const REMOVED: ui.Color = ui.Color.from_rgb(0xff7b72, 1.0)
-
-priv fn draw_line(i: u64, line: str, mut v: ui.View<Act>) {
-    let t = ui.Theme.dark()
-    let color = if line.starts_with("+") { ADDED } else if line.starts_with("-") { REMOVED } else if line.starts_with("@@") || line.starts_with("diff ") { t.text } else { t.muted }
-    let style = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(color) })
-    v.text_box("$i", if line.is_empty() { " " } else { line }, .Fill, .Hug, style)
+/// Bagaimana jendela berakhir.
+@derive(Eq)
+pub enum Ending {
+    /// Ditutup; 2 berarti jendelanya tidak bisa dibuka.
+    Closed { code: u8 },
+    /// Pengguna memilih proyek lain, atau `.None` untuk memilih folder.
+    Switch { to: Option<str> },
 }
 
-/// Membuka jendela untuk `repo` sampai ditutup. 2 berarti jendelanya tidak bisa dibuka.
-pub fn run_desk(repo: str) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+/// Membuka jendela untuk `repo` sampai ditutup. `projects` adalah proyek yang bisa dipilih, dan
+/// `fonts` folder berkas hurufnya.
+pub fn run_desk(repo: str, projects: Vec<str>, fonts: str) -> Ending needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     // Lingkungan hanya bisa dibaca di sini, bukan di pekerja.
     let queue = agent_queue()?
     let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
     let desk = new_desk(repo)
-    let code: u8 = 0
+    let ending: Ending = .Closed { code: 0 }
     scope {
         let clerk = fork { serve_desk(desk, repo, queue) }
         let team = fork { std.tasks.for_n_unordered(MAX_PARALLEL, MAX_PARALLEL) { _ => work(desk) } }
-        code = show_pane(desk, signals, repo)
+        ending = show_pane(desk, signals, repo, projects, fonts)
         // Pekerja menghentikan agent-nya, mencatat hasilnya, lalu juru tulis selesai.
         desk.closing.store(true, .Release)
         std.sync.Channel.close(desk.works)
@@ -225,32 +312,110 @@ pub fn run_desk(repo: str) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys
     }
     release_desk(move desk)
     signals.close()?
-    if code != 0 { std.sys.Stdio.eprintln("jendela tidak bisa dibuka; lihat bagian aplikasi desktop di README") }
-    code
+    if ending is .Closed { code: 2 } { std.sys.Stdio.eprintln("jendela tidak bisa dibuka; lihat bagian aplikasi desktop di README") }
+    ending
 }
 
-/// Jeda paling lama sebelum jendela memeriksa kabar baru dan sinyal.
+/// Jeda paling lama sebelum jendela memeriksa kabar baru dan sinyal, saat diam dan saat ada agent
+/// yang bekerja.
 priv const POLL_MS: u64 = 200
+priv const BUSY_POLL_MS: u64 = 120
+
+/// Berkas huruf biasa, tebal, dan kode di folder `font` milik Aorta.
+priv const FONTS: [str; 3] = ["HankenGrotesk.ttf", "HankenGrotesk-SemiBold.ttf", "JetBrainsMono.ttf"]
 
 /// Menampilkan jendela sampai ditutup atau ada sinyal berhenti, misalnya Ctrl-C di terminal.
-priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, repo: str) -> u8 needs { ui.WindowHost, std.sys.Signals } {
+priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, repo: str, projects: Vec<str>, fonts: str) -> Ending needs { ui.WindowHost, std.sys.Signals, std.sys.Clock, std.sys.Fs } {
     let r = ui.app.Runner.open<ui.app.Main, Act>()
     defer r.close()
-    r.set_idle_wait_ms(POLL_MS)
     let pane = new_pane(repo)
+    let paths = [ std.path.join(fonts, name) for name in FONTS ]
+    // Tanpa berkasnya, jendela memakai huruf bawaan sistem.
+    if paths.all({ p => std.sys.Fs.exists(p) ?? false }) {
+        for i in 0..paths.len() { r.font(ui.FACE_USER + i.to_u8(), paths[i]) }
+        pane.faces = Faces { regular: ui.FACE_USER, semi: ui.FACE_USER + 1, mono: ui.FACE_USER + 2 }
+    }
+    pane.zone = zone_now()
+    pane.projects = projects.clone()
+    let todo: Vec<Todo> = [.Focus]
     let opened = false
+    let turned: u64 = 0
     loop {
-        if try { std.sys.Signals.wait(signals, .Some(0))? is .Some(_) } catch { std.sys.IoError { .. } => true } { return 0 }
+        if try { std.sys.Signals.wait(signals, .Some(0))? is .Some(_) } catch { std.sys.IoError { .. } => true } { return .Closed { code: 0 } }
         let fresh = desk.board.with { b => if b.rev != pane.board.rev { Option<Board>.Some(b.clone()) } else { Option<Board>.None } }
         if move fresh is .Some(b) {
+            if last_message(b) != last_message(pane.board) { pane.older = false }
             pane.board = b
             r.invalidate_all()
         }
-        let more = r.next(mut pane, { _s, mut sh => sh.window(ui.app.MAIN, "Aorta", 1120.0, 760.0) }, { _w, s, mut v => draw_pane(s, mut v) }, { mut s, move act, mut _cmds =>
-            if react(mut s, move act) is .Some(request) { ask(desk, request) }
+        let now = std.sys.Clock.now()
+        let busy = pane.board.pending.any({ t => t.status == "berjalan" })
+        r.set_idle_wait_ms(if busy { BUSY_POLL_MS } else { POLL_MS })
+        if busy && now - turned >= BUSY_POLL_MS * 1_000_000 {
+            turned = now
+            pane.step += 1
+            r.invalidate_all()
+        }
+        let wall = unix_now()
+        // Waktu relatif cukup diperbarui tiap setengah menit.
+        if wall - pane.now >= 30 || busy && wall != pane.now {
+            pane.now = wall
+            r.invalidate_all()
+        }
+        let more = r.next(mut pane, { s, mut sh => sh.window(ui.app.MAIN, "Aorta - ${repo_name(s.board.repo)}", 1280.0, 800.0) }, { _w, s, mut v => draw_pane(s, mut v) }, { mut s, move act, mut cmds =>
+            for t in react(mut s, move act) { plan(mut cmds, t, mut todo) }
         })
-        if !opened && !r.is_open(ui.app.MAIN) { return if more { 2 } else { 0 } }
+        if !opened && !r.is_open(ui.app.MAIN) { return .Closed { code: if more { 2 } else { 0 } } }
         opened = true
-        if !more { return 0 }
+        if !more { return .Closed { code: 0 } }
+        let handle = r.window_handle(ui.app.MAIN)
+        let rest = todo
+        todo = []
+        for t in rest {
+            match t {
+                .Ask { request } => ask(desk, request.clone()),
+                .CopyText { text } => if !text.is_empty() { let _ = ui.engine.host_clipboard_write(handle, text) },
+                .Paste => if ui.engine.host_clipboard_read(handle) is .Some(text) {
+                    edit_draft(mut pane.draft, .Insert { text: clip(text, 30_000) })
+                    r.invalidate_all()
+                },
+                .Focus => {
+                    let _ = r.send(mut pane, ui.app.MAIN, .Put { text: "" }) { mut s, move act, mut cmds =>
+                        for x in react(mut s, move act) { plan(mut cmds, x, mut todo) }
+                    }
+                    r.invalidate_all()
+                }
+                .Switch { to } => return .Switch { to: to.clone() },
+                .FocusQuery | .FocusNote => {}
+            }
+        }
+    }
+}
+
+/// Selisih waktu setempat dari UTC dalam detik, atau 0 jika zona waktunya tidak diketahui.
+priv fn zone_now() -> i64 needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall()
+    let here = std.time.local(now) catch { std.sys.IoError { .. } => return 0 }
+    let there = std.time.at_offset(now, 0)
+    let gap = seconds(here.time) - seconds(there.time)
+    // Tanggal setempat bisa berbeda sehari dari UTC.
+    if gap > 14 * 3600 { gap - 86400 } else if gap < -12 * 3600 { gap + 86400 } else { gap }
+}
+
+priv fn seconds(t: std.time.TimeOfDay) -> i64 { t.hour.to_i64() * 3600 + t.minute.to_i64() * 60 }
+
+/// Id pesan terakhir di chat yang terbuka, atau 0.
+pub fn last_message(b: Board) -> i64 {
+    if b.detail is .Some(d) { if d.replies.len() > 0 { return d.replies[d.replies.len() - 1].turn.message } }
+    0
+}
+
+/// Menjalankan `t` lewat jendela, atau menaruhnya di `later`.
+priv fn plan(mut cmds: ui.Cmds<Act>, t: Todo, mut later: Vec<Todo>) {
+    match t {
+        .Focus => cmds.focus(draft_id()),
+        .FocusQuery => cmds.focus(query_id()),
+        .FocusNote => cmds.focus(note_id()),
+        .Ask { .. } | .CopyText { .. } | .Paste | .Switch { .. } => later.push(t.clone()),
     }
 }

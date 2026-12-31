@@ -1,0 +1,23 @@
+namespace aorta
+
+test "diff diurai per berkas dengan nomor baris" {
+    let files = parse_diff("diff --git a/x.sql b/x.sql\nindex 1..2 100644\n--- a/x.sql\n+++ b/x.sql\n@@ -3,2 +3,3 @@ fn\n satu\n--- komentar\n+++ dua\n+tiga\ndiff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755".lines())
+    assert files.len() == 2
+    assert files[0].path == "x.sql" && files[0].added == 2 && files[0].removed == 1
+    let l = files[0].lines
+    assert l.len() == 5
+    assert l[0].kind == .Hunk
+    assert l[1] == DiffLine { kind: .Same, old: 3, new: 3, text: "satu" }
+    // Isi berkas yang mirip kepala diff tetap ditampilkan.
+    assert l[2] == DiffLine { kind: .Removed, old: 4, new: 0, text: "-- komentar" }
+    assert l[3] == DiffLine { kind: .Added, old: 0, new: 4, text: "++ dua" }
+    assert l[4].new == 5
+    assert files[1].lines.len() == 2 && files[1].lines[1].text == "new mode 100755"
+}
+
+test "berkas baru, terhapus, dan tanpa baris baru di akhir" {
+    let files = parse_diff("diff --git a/a b/a\nnew file mode 100644\n--- /dev/null\n+++ b/a\n@@ -0,0 +1 @@\n+isi\n\\ No newline at end of file\ndiff --git a/b b/b\ndeleted file mode 100644\n--- a/b\n+++ /dev/null\n@@ -1 +0,0 @@\n-lama".lines())
+    assert files.len() == 2
+    assert files[0].path == "a" && files[0].lines[2].new == 1 && files[0].lines[3].kind == .Note
+    assert files[1].path == "b" && files[1].removed == 1
+}

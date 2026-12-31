@@ -1,73 +1,132 @@
 namespace aorta
 
-priv fn pane_with(move detail: Option<Detail>) -> Pane {
-    let s = new_pane("/repo")
-    s.board.branch = "main"
-    s.board.cards = [Card { id: 1, task: "coba", agent: "claude", status: "selesai", active: false }]
-    s.board.detail = detail
-    s
-}
-
-priv fn detail_with(move review: Option<Review>, hidden: u64) -> Detail {
-    Detail {
-        card: Card { id: 1, task: "coba", agent: "claude", status: "selesai", active: false },
-        output: "laporan",
-        diff: .Some(["+halo"]),
-        hidden,
-        review,
-    }
+priv fn sample_turn(id: i64, agent: str, message: i64) -> Turn {
+    Turn { id, task: "coba", agent: agent.clone(), prompt: "tulis fitur", status: "selesai", started_at: 1, ended_at: .Some(2), message }
 }
 
 priv fn sample_review() -> Review { Review { task: "coba", commit: "abc", target: "main", diff: "+halo" } }
 
-/// Menekan tombol `key` di baris judul tugas dan mengembalikan permintaan yang terkirim.
-priv fn press(s: Pane, key: str) -> Vec<Request> {
-    let state = Probe { pane: s.clone(), sent: [] }
-    let scene = ui.Scene.open<Act>(256, 1120.0, 760.0)
+priv fn pane_with(move review: Option<Review>, hidden: u64) -> Pane {
+    let s = new_pane("/repo")
+    s.board.branch = "main"
+    s.board.chats = [Chat { task: "coba", title: "tulis fitur", agents: ["claude"], at: 1, active: 0 }]
+    s.board.notes = [Note { id: 7, text: "rupiah bulat", author: "Kamu" }]
+    s.board.detail = .Some(Detail {
+        task: "coba",
+        title: "tulis fitur",
+        replies: [
+            Reply { turn: sample_turn(1, "claude", 1), text: "jadi", proposals: [Proposal { text: "aturan", kept: .None }], touched: [Touched { path: "a.txt", added: 1, removed: 0 }] },
+            Reply { turn: sample_turn(2, "codex", 1), text: "tes jadi", proposals: [], touched: [] },
+        ],
+        diff: .Some(parse_diff(["diff --git a/a.txt b/a.txt", "--- a/a.txt", "+++ b/a.txt", "@@ -0,0 +1 @@", "+halo"])),
+        hidden,
+        review,
+    })
+    s
+}
+
+/// Jendela yang mencatat permintaannya, bukan mengirimnya.
+struct Probe { pane: Pane, sent: Vec<Todo> }
+
+priv fn draw_probe(p: Probe, mut v: ui.View<Act>) { draw_pane(p.pane, mut v) }
+
+priv fn on_probe(mut p: Probe, move act: Act, move cmds: ui.Cmds<Act>) -> ui.Cmds<Act> {
+    for t in react(mut p.pane, move act) { p.sent.push(t.clone()) }
+    move cmds
+}
+
+/// Menekan simpul `path` di bawah badan jendela dan mengembalikan yang terkirim.
+priv fn press(move s: Pane, path: Vec<str>) -> Vec<Todo> {
+    let state = Probe { pane: move s, sent: [] }
+    let scene = ui.Scene.open<Act>(1024, 1280.0, 800.0)
     let shell = ui.FakeShell {}
     let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw_probe)
-    let id = ui.key("root").child("body").child("main").child("bar").child(key)
+    let id = ui.key("root").child("app").child("body")
+    for p in path { id = id.child(p) }
     if scene.rect_of(id) is .None { return [] }
     scene.input_with(mut state, .Activate { id }, draw_probe, on_probe)
     state.sent.clone()
 }
 
-/// Jendela yang mencatat permintaannya, bukan mengirimnya.
-struct Probe { pane: Pane, sent: Vec<Request> }
-
-priv fn draw_probe(p: Probe, mut v: ui.View<Act>) { draw_pane(p.pane, mut v) }
-
-priv fn on_probe(mut p: Probe, move act: Act, move cmds: ui.Cmds<Act>) -> ui.Cmds<Act> {
-    if react(mut p.pane, move act) is .Some(r) { p.sent.push(r) }
-    move cmds
+test "mengetik dan mengirim pesan ke agent yang disebut" {
+    let state = Probe { pane: pane_with(.None, 0), sent: [] }
+    let scene = ui.Scene.open<Act>(1024, 1280.0, 800.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw_probe)
+    scene.input_with(mut state, .Focus { id: draft_id() }, draw_probe, on_probe)
+    scene.input_with(mut state, .Commit { text: "@co" }, draw_probe, on_probe)
+    assert menu_of(state.pane) == .Agents
+    // Enter memilih agent dulu, baru mengirim.
+    scene.input_with(mut state, .Key { key: ui.KeyIn.Enter }, draw_probe, on_probe)
+    assert draft_text(state.pane.draft) == "@codex " && menu_of(state.pane) == .Closed
+    scene.input_with(mut state, .Commit { text: "buat" }, draw_probe, on_probe)
+    scene.input_with(mut state, .Key { key: ui.KeyIn.Space }, draw_probe, on_probe)
+    scene.input_with(mut state, .Commit { text: "tes" }, draw_probe, on_probe)
+    state.sent.clear()
+    scene.input_with(mut state, .Key { key: ui.KeyIn.Enter }, draw_probe, on_probe)
+    assert state.sent[0] == .Ask { request: .Send { chat: .Some("coba"), text: "@codex buat tes", agents: [.Codex] } }
+    assert draft_text(state.pane.draft).is_empty()
 }
 
-test "formulir menolak isian yang salah" {
+test "tanpa sebutan, pesan ke agent terakhir atau Claude Code" {
+    assert targets(pane_with(.None, 0)) == [.Codex]
     let s = new_pane("/repo")
-    s.task = "Salah Nama"
-    s.prompt = "x"
-    assert react(mut s, .Submit) is .None && !s.error.is_empty()
-    s.task = "coba"
-    s.prompt = " "
-    assert react(mut s, .Submit) is .None
-    s.prompt = "kerjakan"
-    s.minutes = "61"
-    assert react(mut s, .Submit) is .None
-    s.minutes = "5"
-    s.agent = 2
-    assert react(mut s, .Submit) == .Some(.Start { job: Job { agent: .Antigravity, task: "coba", prompt: "kerjakan" }, limit_ns: 300_000_000_000 })
-    assert s.task.is_empty() && s.error.is_empty()
+    assert targets(s) == [.Claude]
+    set_draft(mut s.draft, "@agy ")
+    assert react(mut s, .Submit).is_empty()
+    set_draft(mut s.draft, "/")
+    assert menu_of(s) == .Templates
 }
 
 test "tombol gabung baru ada setelah peninjauan" {
-    let plain = pane_with(.Some(detail_with(.None, 0)))
-    assert press(plain, "merge").is_empty()
-    assert press(plain, "prepare") == [.Prepare { task: "coba" }]
-    let ready = pane_with(.Some(detail_with(.Some(sample_review()), 0)))
-    assert press(ready, "merge") == [.Merge { commit: "abc" }]
+    assert press(pane_with(.None, 0), ["dock", "actions", "merge"]).is_empty()
+    assert press(pane_with(.None, 0), ["dock", "actions", "prepare"]) == [.Ask { request: .Prepare { task: "coba" } }]
+    assert press(pane_with(.Some(sample_review()), 0), ["dock", "actions", "merge"]) == [.Ask { request: .Merge { commit: "abc" } }]
 }
 
 test "diff yang terpotong tidak bisa disetujui di jendela" {
-    let cut = pane_with(.Some(detail_with(.Some(sample_review()), 5)))
-    assert press(cut, "merge").is_empty()
+    assert press(pane_with(.Some(sample_review()), 5), ["dock", "actions", "merge"]).is_empty()
+}
+
+test "usulan memori dan catatan" {
+    let keep = press(pane_with(.None, 0), ["main", "frame", "talk1", "t1", "body", "note0", "keep"])
+    assert keep == [.Ask { request: .Decide { id: 1, text: "aturan", kept: true } }]
+    let s = pane_with(.None, 0)
+    assert react(mut s, .EditNote { id: 7, text: "rupiah bulat" }) == [.FocusNote]
+    let _ = react(mut s, .NoteText { text: "rupiah saja" })
+    assert react(mut s, .SaveNote) == [.Ask { request: .ChangeNote { id: 7, text: "rupiah saja" } }]
+}
+
+test "menu perintah mencari chat dan menjalankan pilihan pertama" {
+    let s = pane_with(.None, 0)
+    let _ = react(mut s, .Palette)
+    let _ = react(mut s, .Query { text: "TULIS" })
+    assert react(mut s, .Command { index: 0 })[0] == .Ask { request: .Open { chat: .Some("coba") } }
+    assert s.query is .None
+}
+
+test "blok kode dipisahkan dari teks" {
+    assert blocks("## Jadi\n- **baris** `a`\n\n```blood\nlet x = 1\n\nlet y = 2\n```\nakhir") == [
+        Block { code: false, text: "Jadi\n•  baris a" },
+        Block { code: true, text: "let x = 1\n\nlet y = 2" },
+        Block { code: false, text: "akhir" },
+    ]
+}
+
+test "nama tugas dan waktu" {
+    assert name_from("Tambahkan kode voucher di halaman kasir!", []) == "tambahkan-kode-voucher-di"
+    assert name_from("Halo", ["halo", "halo-2"]) == "halo-3"
+    assert valid_task(name_from("¿?", []))
+    assert clock_text(3600 * 18 + 300, 25200) == "01.05"
+}
+
+test "berganti proyek ditolak selagi agent bekerja" {
+    let s = pane_with(.None, 0)
+    s.projects = ["/repo", "/lain"]
+    let _ = react(mut s, .Query { text: "proyek" })
+    assert [ c.label.clone() for c in choices(s) ] == ["Proyek: buka folder lain", "Proyek: lain"]
+    assert react(mut s, .Command { index: 1 }) == [.Switch { to: .Some("/lain") }]
+    s.board.pending = [sample_turn(3, "claude", 3)]
+    assert react(mut s, .Project { to: .None }).is_empty()
+    assert !s.board.notice.is_empty()
 }

@@ -7,37 +7,65 @@ namespace aorta
 /// supaya tidak ada perubahan yang digabung tanpa terlihat.
 pub const MAX_DIFF_LINES: u64 = 2000
 
+/// Batas waktu satu giliran agent dari jendela.
+pub const TURN_LIMIT_NS: u64 = 15 * 60 * 1_000_000_000
+
 /// Permintaan pengguna dari jendela.
 @derive(Eq)
 pub enum Request {
-    Start { job: Job, limit_ns: u64 },
-    Open { task: str },
+    /// Mengirim `text` ke `agents` secara bergiliran. `.None` membuat chat baru.
+    Send { chat: Option<str>, text: str, agents: Vec<Agent> },
+    /// Membuka chat, atau halaman chat baru.
+    Open { chat: Option<str> },
     /// Menyiapkan isi yang akan digabung untuk ditinjau.
     Prepare { task: str },
+    /// Kembali dari peninjauan tanpa menggabungkan.
+    Unreview,
     /// Menyetujui penggabungan commit yang sedang ditampilkan.
     Merge { commit: str },
-    Stop { id: i64 },
+    /// Menghentikan semua giliran di satu chat, atau di semua chat.
+    Stop { chat: Option<str> },
     Remove { task: str },
+    AddNote { text: str },
+    ChangeNote { id: i64, text: str },
+    DropNote { id: i64 },
+    /// Menyimpan atau mengabaikan catatan yang diusulkan giliran `id`.
+    Decide { id: i64, text: str, kept: bool },
 }
 
-/// Satu tugas di daftar.
+/// Satu chat di daftar.
 @derive(Eq)
-pub struct Card {
-    id: i64,
+pub struct Chat {
     task: str,
-    agent: str,
-    status: str,
-    /// Dijalankan oleh jendela ini dan belum selesai.
-    active: bool,
+    title: str,
+    agents: Vec<str>,
+    /// Waktu giliran terakhir, detik Unix.
+    at: i64,
+    /// Giliran milik jendela ini yang belum selesai.
+    active: u64,
 }
 
-/// Tugas yang sedang dibuka.
+/// Catatan yang diusulkan agent dan keputusan pengguna.
+@derive(Eq)
+pub struct Proposal { text: str, kept: Option<bool> }
+
+/// Satu giliran di chat yang dibuka.
+@derive(Eq)
+pub struct Reply {
+    turn: Turn,
+    text: str,
+    proposals: Vec<Proposal>,
+    touched: Vec<Touched>,
+}
+
+/// Chat yang sedang dibuka.
 @derive(Eq)
 pub struct Detail {
-    card: Card,
-    output: str,
-    /// `.None` jika worktree-nya sudah dihapus atau agent-nya masih bekerja.
-    diff: Option<Vec<str>>,
+    task: str,
+    title: str,
+    replies: Vec<Reply>,
+    /// `.None` jika folder kerjanya sudah dihapus.
+    diff: Option<Vec<FileDiff>>,
     /// Baris yang tidak ditampilkan.
     hidden: u64,
     /// Terisi setelah pengguna meminta peninjauan.
@@ -50,9 +78,17 @@ pub struct Board {
     rev: u64,
     repo: str,
     branch: str,
-    cards: Vec<Card>,
+    chats: Vec<Chat>,
+    /// Giliran yang sedang berjalan atau menunggu, dari semua chat.
+    pending: Vec<Turn>,
     detail: Option<Detail>,
+    notes: Vec<Note>,
     notice: str,
+}
+
+/// `Board` kosong untuk `repo`.
+pub fn empty_board(repo: str) -> Board {
+    Board { rev: 0, repo: repo.clone(), branch: "", chats: [], pending: [], detail: .None, notes: [], notice: "" }
 }
 
 /// Agent yang akan dijalankan pekerja.
@@ -81,7 +117,7 @@ pub fn new_desk(repo: str) -> Desk {
     Desk {
         inbox: std.sync.Channel.new<Event>(0),
         works: std.sync.Channel.new<Work>(0),
-        board: std.sync.Mutex.new(Board { rev: 0, repo: repo.clone(), branch: "", cards: [], detail: .None, notice: "" }),
+        board: std.sync.Mutex.new(empty_board(repo)),
         stopped: std.sync.Mutex.new<Vec<i64>>([]),
         closing: std.sync.Atomic.new(false),
     }
@@ -126,12 +162,20 @@ priv fn is_stopped(desk: Desk, id: i64) -> bool {
     desk.closing.load(.Acquire) || desk.stopped.with { ids => ids.contains(id) }
 }
 
+/// Giliran yang belum diserahkan ke pekerja.
+struct Waiting { id: i64, task: str, agent: Agent, text: str }
+
+/// Giliran yang ada di pekerja. `before` adalah isi folder kerja sebelum giliran itu.
+struct Busy { id: i64, task: str, before: str }
+
 /// Keadaan juru tulis.
 struct Clerk {
     repo: str,
     queue: AgentQueue,
-    /// Tugas milik jendela ini yang belum selesai, dan apakah agent-nya sudah mulai.
+    /// Giliran milik jendela ini yang belum selesai, dan apakah agent-nya sudah mulai.
     active: Map<i64, bool>,
+    waiting: Vec<Waiting>,
+    busy: Vec<Busy>,
     opened: Option<str>,
     review: Option<Review>,
     notice: str,
@@ -153,15 +197,21 @@ priv fn clerk_loop(desk: Desk, repo: str, queue: AgentQueue) needs { std.sys.Pro
     provide { sql.sqlite.Open(store_path(repo), sql.sqlite.OpenOptions {}) } {
         prepare_store()?
         let notice = if queue.bypassed { "Peringatan: $QUEUE_BYPASSED" } else { "" }
-        let c = Clerk { repo: repo.clone(), queue: queue.clone(), active: Map.new(), opened: .None, review: .None, notice }
+        let c = Clerk { repo: repo.clone(), queue: queue.clone(), active: Map.new(), waiting: [], busy: [], opened: .None, review: .None, notice }
         refresh(desk, c)?
         loop {
-            let event = desk.inbox.recv() catch { std.sync.ChannelClosed {} => return }
+            let event = desk.inbox.recv() catch {
+                std.sync.ChannelClosed {} => {
+                    drop_waiting(mut c, .None)?
+                    return
+                }
+            }
             try { handle(desk, mut c, move event)? } catch {
                 GitError { message } => c.notice = printable(message),
                 std.sys.IoError { path, .. } => c.notice = "Gagal membaca atau menjalankan: $path",
                 e => c.notice = "Riwayat: ${std.text.show(e)}",
             }
+            dispatch(desk, mut c)?
             try { refresh(desk, c)? } catch {
                 GitError { message } => tell(desk, printable(message)),
                 std.sys.IoError { path, .. } => tell(desk, "Gagal membaca: $path"),
@@ -187,6 +237,7 @@ priv fn handle(desk: Desk, mut c: Clerk, move event: Event) needs { std.sys.Proc
             desk.stopped.with { mut ids => ids.retain({ x => x != id }) }
             record_end(id, status, unix_now())?
             record_output(id, output)?
+            finish(mut c, id)?
         }
         .Ask { request } => {
             c.notice = ""
@@ -195,21 +246,132 @@ priv fn handle(desk: Desk, mut c: Clerk, move event: Event) needs { std.sys.Proc
     }
 }
 
+/// Mencatat berkas yang diubah giliran `id` dan membuka jalan untuk giliran berikutnya di chat itu.
+priv fn finish(mut c: Clerk, id: i64) needs { std.sys.Process, std.sys.Fs, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
+    for i in 0..c.busy.len() {
+        if c.busy[i].id != id { continue }
+        let .Some(done) = take(mut c.busy, i) else { return }
+        let tree = open_worktree(c.repo, done.task)?
+        record_touched(id, touched_between(tree, done.before, snapshot(tree)?)?)?
+        return
+    }
+}
+
+/// Mengeluarkan isi ke-`i`.
+priv fn take<T>(mut list: Vec<T>, i: u64) -> Option<T> {
+    try { .Some(list.remove(i)?) } catch { std.NotFound {} => .None }
+}
+
+/// Menyerahkan giliran yang menunggu ke pekerja. Giliran di chat yang sama berurutan karena
+/// memakai folder yang sama; chat yang berbeda berjalan bersamaan.
+priv fn dispatch(desk: Desk, mut c: Clerk) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { sql.Error } {
+    if desk.closing.load(.Acquire) { return drop_waiting(mut c, .None)? }
+    let i: u64 = 0
+    while i < c.waiting.len() {
+        if c.busy.any({ b => b.task == c.waiting[i].task }) {
+            i += 1
+            continue
+        }
+        let .Some(w) = take(mut c.waiting, i) else { return }
+        let problem = try {
+            let tree = open_worktree(c.repo, w.task)?
+            let cmd = agent_command(w.agent, .Edit, prompt_for(w)?, tree.path)
+            cmd.env = c.queue.env.clone()
+            c.busy.push(Busy { id: w.id, task: w.task.clone(), before: snapshot(tree)? })
+            let _ = desk.works.try_send(Work { id: w.id, cmd, limit_ns: TURN_LIMIT_NS })
+            ""
+        } catch {
+            GitError { message } => printable(message),
+            std.sys.IoError { path, .. } => "gagal membaca $path",
+            e => std.text.show(e),
+        }
+        if !problem.is_empty() {
+            let _ = c.active.remove(w.id)
+            record_end(w.id, "gagal", unix_now())?
+            record_output(w.id, problem)?
+        }
+    }
+}
+
+/// Membatalkan giliran `task` yang belum diserahkan; `.None` berarti semuanya.
+priv fn drop_waiting(mut c: Clerk, task: Option<str>) needs { std.sys.Clock, sql.Db } fails { sql.Error } {
+    let i: u64 = 0
+    while i < c.waiting.len() {
+        if task is .Some(t) && c.waiting[i].task != t {
+            i += 1
+            continue
+        }
+        let .Some(w) = take(mut c.waiting, i) else { return }
+        let _ = c.active.remove(w.id)
+        record_end(w.id, status_text(.Cancelled), unix_now())?
+    }
+}
+
+/// Perintah untuk `w`, dengan memori dan jawaban yang sudah ada saat ini.
+priv fn prompt_for(w: Waiting) -> str needs { sql.Db } fails { sql.Error } {
+    let history: Vec<Said> = []
+    let last: i64 = 0
+    let rows = recent_turns(HISTORY)?
+    rows.reverse()
+    let current: i64 = 0
+    for r in rows { if r.id == w.id { current = r.message } }
+    for r in rows {
+        if r.task != w.task || r.id >= w.id { continue }
+        if r.message != last && r.message != current { history.push(Said { who: "Pengguna", text: r.prompt.clone() }) }
+        last = r.message
+        let (text, _) = split_proposals(output_of(r.id)? ?? "")
+        history.push(Said { who: agent_label(r.agent), text: if text.is_empty() { "(${r.status})" } else { text } })
+    }
+    chat_prompt(w.agent, [ n.text.clone() for n in all_notes()? ], history, w.text)
+}
+
+/// Mencatat pesan untuk tiap agent dan menyiapkan folder kerja chat itu.
+priv fn send(mut c: Clerk, chat: Option<str>, text: str, agents: Vec<Agent>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
+    if text.trim().is_empty() || agents.is_empty() { fail GitError { message: "tulis pesannya dulu" } }
+    let task = match chat {
+        .Some(t) => t.clone(),
+        .None => {
+            let taken = [ t.task.clone() for t in recent_turns(HISTORY)? ]
+            for b in git(c.repo, ["for-each-ref", "--format=%(refname:lstrip=3)", "refs/heads/aorta"])?.lines() { taken.push(b.clone()) }
+            name_from(plain_text(text), taken)
+        }
+    }
+    for r in recent_turns(HISTORY)? {
+        if r.task == task && r.ended_at is .None && !c.active.contains(r.id) {
+            fail GitError { message: "chat ini sedang dikerjakan oleh Aorta lain" }
+        }
+    }
+    if !std.sys.Fs.exists(worktree_path(c.repo, task))? { let _ = create_worktree(c.repo, task)? }
+    let first: i64 = 0
+    for agent in agents {
+        let id = record_start(Job { agent, task: task.clone(), prompt: text.clone() }, unix_now())?
+        if first == 0 { first = id }
+        record_turn(id, first)?
+        let _ = c.active.insert(id, false)
+        c.waiting.push(Waiting { id, task: task.clone(), agent, text: text.clone() })
+    }
+    c.opened = .Some(task)
+    c.review = .None
+}
+
 priv fn answer(desk: Desk, mut c: Clerk, move request: Request) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
     match move request {
-        .Start { job, limit_ns } => {
-            let tree = create_worktree(c.repo, job.task)?
-            let id = record_start(job, unix_now())?
-            let cmd = agent_command(job.agent, .Edit, job.prompt, tree.path)
-            cmd.env = c.queue.env.clone()
-            let _ = c.active.insert(id, false)
-            c.opened = .Some(job.task.clone())
+        .Send { chat, text, agents } => send(mut c, chat, text, agents)?,
+        .Open { chat } => {
+            c.opened = chat
             c.review = .None
-            let _ = desk.works.try_send(Work { id, cmd, limit_ns })
         }
-        .Open { task } => {
-            c.opened = .Some(task)
-            c.review = .None
+        .Unreview => { c.review = .None }
+        .AddNote { text } => add_note(clip(text.trim(), 1_000), "Kamu")?,
+        .ChangeNote { id, text } => if text.trim().is_empty() { drop_note(id)? } else { change_note(id, clip(text.trim(), 1_000))? },
+        .DropNote { id } => drop_note(id)?,
+        .Decide { id, text, kept } => {
+            if decision(id, text)? is .None {
+                decide(id, text, kept)?
+                if kept {
+                    for r in recent_turns(HISTORY)? { if r.id == id { add_note(text, agent_label(r.agent))? } }
+                }
+            }
         }
         .Prepare { task } => {
             c.review = .None
@@ -225,75 +387,105 @@ priv fn answer(desk: Desk, mut c: Clerk, move request: Request) needs { std.sys.
             }
             idle(c, review.task)?
             match merge_approved(c.repo, approve_review(c.repo, review)?)? {
-                .Done => c.notice = "Tugas ${review.task} digabung ke ${review.target}",
+                .Done => c.notice = "Perubahan digabung ke ${review.target}",
                 .Conflict { files } => c.notice = printable("Bentrok, tidak digabung: ${std.text.join(files, ", ")}"),
             }
         }
-        .Stop { id } => {
-            if c.active.contains(id) { desk.stopped.with { mut ids => ids.push(id) } }
+        .Stop { chat } => {
+            drop_waiting(mut c, chat)?
+            for b in c.busy {
+                if chat is .Some(t) && b.task != t { continue }
+                desk.stopped.with { mut ids => ids.push(b.id) }
+            }
         }
         .Remove { task } => {
             idle(c, task)?
             c.review = .None
             discard_worktree(c.repo, open_worktree(c.repo, task)?)?
-            c.notice = "Folder kerja $task dihapus"
+            c.notice = "Folder kerja chat ini dihapus"
         }
     }
 }
 
 /// Gagal jika agent untuk `task` masih berjalan, di jendela ini atau di Aorta lain.
 priv fn idle(c: Clerk, task: str) needs { sql.Db } fails { sql.Error, GitError } {
-    for r in recent_tasks(HISTORY)? {
+    for r in recent_turns(HISTORY)? {
         if r.task == task {
             if c.active.contains(r.id) || r.ended_at is .None {
-                fail GitError { message: "agent untuk $task masih berjalan" }
+                fail GitError { message: "agent di chat ini masih bekerja" }
             }
             return
         }
     }
 }
 
-/// Tugas terakhir yang dibaca dari riwayat.
-priv const HISTORY: i64 = 100
+/// Giliran terakhir yang dibaca dari riwayat, dan yang ditampilkan di satu chat.
+priv const HISTORY: i64 = 400
+priv const SHOWN: u64 = 60
 
-/// Menyusun ulang `Board` dari riwayat dan worktree.
+/// Menyusun ulang `Board` dari riwayat dan folder kerja.
 priv fn refresh(desk: Desk, c: Clerk) needs { std.sys.Process, std.sys.Fs, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
-    let cards: Vec<Card> = []
-    let seen: Set<str> = Set.new()
-    for r in recent_tasks(HISTORY)? {
-        if !seen.insert(r.task.clone()) { continue }
-        let status = if !(c.active.get(r.id) ?? true) { "menunggu" } else { r.status.clone() }
-        cards.push(Card { id: r.id, task: r.task.clone(), agent: r.agent.clone(), status, active: c.active.contains(r.id) })
+    let rows = recent_turns(HISTORY)?
+    let chats: Vec<Chat> = []
+    let at: Map<str, u64> = Map.new()
+    let pending: Vec<Turn> = []
+    let picked: Vec<Turn> = []
+    for r in mut rows {
+        r.prompt = printable(r.prompt)
+        let mine = c.active.contains(r.id)
+        if !(c.active.get(r.id) ?? true) { r.status = "menunggu" }
+        if mine { pending.push(r.clone()) }
+        if c.opened == .Some(r.task.clone()) && picked.len() < SHOWN { picked.push(r.clone()) }
+        let i = at.get(r.task) ?? chats.len()
+        if i == chats.len() {
+            let _ = at.insert(r.task.clone(), i)
+            chats.push(Chat { task: r.task.clone(), title: "", agents: [], at: r.started_at, active: 0 })
+        }
+        // Barisnya dari yang terbaru, jadi judul akhirnya berasal dari pesan pertama.
+        chats[i].title = title_of(r)
+        if !chats[i].agents.contains(r.agent) { chats[i].agents.push(r.agent.clone()) }
+        if mine { chats[i].active += 1 }
     }
+    picked.reverse()
+    pending.reverse()
     let detail: Option<Detail> = .None
     if c.opened is .Some(task) {
-        for card in cards {
-            if card.task == task { detail = .Some(describe(c, card)?) }
-        }
+        let i = at.get(task) ?? chats.len()
+        if i < chats.len() { detail = .Some(describe(c, chats[i], picked)?) }
     }
     let branch = current_branch(c.repo)?
+    let notes = all_notes()?
     desk.board.with { mut b =>
         b.rev += 1
         b.branch = branch
-        b.cards = cards
+        b.chats = chats
+        b.pending = pending
         b.detail = detail
+        b.notes = notes
         b.notice = c.notice.clone()
     }
 }
 
-priv fn describe(c: Clerk, card: Card) -> Detail needs { std.sys.Process, std.sys.Fs, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
-    let output = output_of(card.id)? ?? ""
+priv fn title_of(turn: Turn) -> str {
+    let text = plain_text(turn.prompt)
+    if text.is_empty() { turn.task.clone() } else { clip(text, 80) }
+}
+
+priv fn describe(c: Clerk, chat: Chat, turns: Vec<Turn>) -> Detail needs { std.sys.Process, std.sys.Fs, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
+    let replies: Vec<Reply> = []
+    for turn in turns {
+        let (text, found) = split_proposals(output_of(turn.id)? ?? "")
+        let proposals: Vec<Proposal> = []
+        for p in found { proposals.push(Proposal { text: p.clone(), kept: decision(turn.id, p)? }) }
+        replies.push(Reply { turn: turn.clone(), text, proposals, touched: touched_of(turn.id)? })
+    }
     let review = c.review.clone()
     let text: Option<str> = match review {
         .Some(r) => .Some(r.diff.clone()),
-        .None => if card.status == "berjalan" || card.active || !std.sys.Fs.exists(worktree_path(c.repo, card.task))? {
-            .None
-        } else {
-            .Some(printable(worktree_diff(open_worktree(c.repo, card.task)?)?))
-        },
+        .None => if std.sys.Fs.exists(worktree_path(c.repo, chat.task))? { .Some(printable(worktree_diff(open_worktree(c.repo, chat.task)?)?)) } else { .None },
     }
     let hidden: u64 = 0
-    let diff: Option<Vec<str>> = match text {
+    let diff: Option<Vec<FileDiff>> = match text {
         .None => .None,
         .Some(t) => {
             let lines = t.lines()
@@ -301,8 +493,8 @@ priv fn describe(c: Clerk, card: Card) -> Detail needs { std.sys.Process, std.sy
                 hidden = lines.len() - MAX_DIFF_LINES
                 lines.truncate(MAX_DIFF_LINES)
             }
-            .Some(lines)
+            .Some(parse_diff(lines))
         }
     }
-    Detail { card: card.clone(), output, diff, hidden, review }
+    Detail { task: chat.task.clone(), title: chat.title.clone(), replies, diff, hidden, review }
 }

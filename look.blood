@@ -1,0 +1,159 @@
+/// Warna, huruf, dan potongan kecil yang dipakai di seluruh jendela.
+namespace aorta
+
+/// Panel kaca. Pustaka `ui` tidak bisa memburamkan latar di Linux, jadi panelnya hampir pekat
+/// supaya teks tetap terbaca. Warnanya dicampur secara linear, sehingga putih 5% di sini terlihat
+/// seperti kira-kira 20% di peramban.
+pub const GLASS: ui.Color = ui.Color.from_rgb(0x34111c, 0.94)
+pub const GLASS_LOW: ui.Color = ui.Color.from_rgb(0x2a0d18, 0.94)
+pub const SOLID: ui.Color = ui.Color.from_rgb(0x451925, 1.0)
+pub const WELL: ui.Color = ui.Color.from_rgb(0x1c070f, 0.6)
+pub const SHEEN: ui.Color = ui.Color.from_rgb(0xffffff, 0.022)
+pub const LIFT: ui.Color = ui.Color.from_rgb(0xffffff, 0.055)
+pub const LINE: ui.Color = ui.Color.from_rgb(0xffffff, 0.075)
+pub const INK: ui.Color = ui.Color.from_rgb(0xfff3f3, 1.0)
+pub const SOFT: ui.Color = ui.Color.from_rgb(0xe3c3c8, 1.0)
+pub const FAINT: ui.Color = ui.Color.from_rgb(0xc39da5, 1.0)
+pub const DARK: ui.Color = ui.Color.from_rgb(0x350c17, 1.0)
+pub const GREEN: ui.Color = ui.Color.from_rgb(0x9ee6b4, 1.0)
+pub const RED: ui.Color = ui.Color.from_rgb(0xff9d9d, 1.0)
+
+/// Warna tiap agent di seluruh jendela.
+pub fn agent_color(agent: str) -> ui.Color {
+    match agent {
+        "claude" => ui.Color.from_rgb(0xffb48f, 1.0),
+        "codex" => ui.Color.from_rgb(0x9be0cd, 1.0),
+        "agy" => ui.Color.from_rgb(0xa3c5ff, 1.0),
+        _ => INK,
+    }
+}
+
+/// Huruf yang dipakai jendela.
+@derive(Eq, Copy)
+pub struct Faces { regular: u8 = ui.FACE_REGULAR, semi: u8 = ui.FACE_SEMIBOLD, mono: u8 = ui.FACE_MONO }
+
+/// Gaya teks `size` poin.
+pub fn ink(mut v: ui.View<Act>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(color) })
+}
+
+/// Teks satu gaya.
+pub fn say(mut v: ui.View<Act>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
+    let style = ink(mut v, size, face, color)
+    v.text(key, text, style)
+}
+
+/// Teks yang dilipat selebar tempatnya.
+pub fn say_wrapped(mut v: ui.View<Act>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
+    let style = ink(mut v, size, face, color)
+    v.text_box(key, text, .Fill, .Hug, style)
+}
+
+/// Tombol setinggi 32 poin; `strong` untuk tindakan utama.
+pub fn button(mut v: ui.View<Act>, f: Faces, key: str, label: str, strong: bool, move act: Act) {
+    let style = v.style(ui.Style {
+        bg: .Some(if strong { INK } else { SHEEN })
+        hover_bg: .Some(if strong { ui.Color.from_rgb(0xffdcdc, 1.0) } else { LIFT })
+        pressed_bg: .Some(if strong { ui.Color.from_rgb(0xf2bfc2, 1.0) } else { LINE })
+        border_w: 1.0
+        border: .Some(if strong { INK } else { LINE })
+        radius: 9.0
+        pad: ui.Insets.xy(14.0, 0.0)
+        animate: true
+    })
+    v.row(key, ui.Box { style, w: .Hug, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center }) { mut v =>
+        v.on_click(move act)
+        say(mut v, "label", label, 13.5, f.semi, if strong { DARK } else { INK })
+    }
+}
+
+/// Tombol teks tanpa kotak.
+pub fn quiet(mut v: ui.View<Act>, f: Faces, key: str, label: str, move act: Act) {
+    let style = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(LIFT), pressed_bg: .Some(LINE), radius: 7.0, pad: ui.Insets.xy(8.0, 0.0), animate: true })
+    v.row(key, ui.Box { style, w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center }) { mut v =>
+        v.on_click(move act)
+        say(mut v, "label", label, 13.0, f.regular, SOFT)
+    }
+}
+
+/// Lingkaran berhuruf untuk agent, dengan busur berputar selagi bekerja. `step` memutarnya sedikit
+/// demi sedikit; animasi penuh memakai beberapa inti CPU terus-menerus tanpa driver Vulkan.
+pub fn avatar(mut v: ui.View<Act>, f: Faces, key: str, who: str, busy: bool, step: u64) {
+    let color = agent_color(who)
+    let letter = match who { "claude" => "C", "codex" => "X", "agy" => "A", _ => "K" }
+    let disc = v.style(ui.Style { bg: .Some(color), radius: 13.0 })
+    v.stack(key, ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center }) { mut v =>
+        if busy {
+            v.canvas_static("ring", ui.Size { w: 32.0, h: 32.0 }) { mut c =>
+                let from = (step % 12).to_f32() * 0.5236
+                c.arc(ui.canvas.Pt { x: 16.0, y: 16.0 }, 14.8, from, from + 1.9, ui.canvas.StrokeStyle { width: 2.0, ink: color, caps: ui.CAP_ROUND })
+            }
+        }
+        v.row("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.row("disc", ui.Box { style: disc, w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center }) { mut v =>
+                say(mut v, "letter", letter, 12.5, f.semi, DARK)
+            }
+        }
+    }
+}
+
+pub fn agent_label(agent: str) -> str {
+    match agent {
+        "claude" => "Claude Code",
+        "codex" => "Codex",
+        "agy" => "Antigravity",
+        _ => agent.clone(),
+    }
+}
+
+/// Lama kerja, misalnya "3 mnt 5 dtk".
+pub fn span_text(secs: i64) -> str {
+    let s = if secs < 0 { 0 } else { secs }
+    if s < 60 { "$s dtk" } else if s < 3600 { "${s / 60} mnt ${s % 60} dtk" } else { "${s / 3600} jam ${(s % 3600) / 60} mnt" }
+}
+
+/// Berapa lama yang lalu.
+pub fn ago_text(secs: i64) -> str {
+    if secs < 60 { "baru saja" } else if secs < 3600 { "${secs / 60} mnt" } else if secs < 86400 { "${secs / 3600} jam" } else { "${secs / 86400} hari" }
+}
+
+/// Nama tugas dari `prompt`: paling banyak empat kata, dan belum ada di `taken`.
+pub fn name_from(prompt: str, taken: Vec<str>) -> str {
+    let words: Vec<str> = []
+    let word = ""
+    for c in prompt.chars() {
+        let small = std.text.lower_char(c)
+        let low: u32 = small
+        if (low >= 97 && low <= 122) || (low >= 48 && low <= 57) {
+            std.text.push_char(mut word, small)
+        } else if !word.is_empty() {
+            words.push(word)
+            word = ""
+        }
+    }
+    if !word.is_empty() { words.push(word) }
+    let base = ""
+    for w in words {
+        let next = if base.is_empty() { w.clone() } else { "$base-$w" }
+        if next.len() > 32 { break }
+        base = next
+        if base.split("-").len() == 4 { break }
+    }
+    if base.is_empty() { base = "tugas" }
+    let name = base.clone()
+    let n: u64 = 2
+    while taken.contains(name) {
+        name = "$base-$n"
+        n += 1
+    }
+    name
+}
+
+/// Jam dan menit `secs` (detik Unix), misalnya "19.05". `zone` adalah selisih waktu setempat dari
+/// UTC dalam detik.
+pub fn clock_text(secs: i64, zone: i64) -> str {
+    let minutes = (secs + zone) % 86400 / 60
+    "${two_digits(minutes / 60)}.${two_digits(minutes % 60)}"
+}
+
+priv fn two_digits(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }

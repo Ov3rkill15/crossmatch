@@ -1,0 +1,1 @@
+`HankenGrotesk.ttf` dan `JetBrainsMono.ttf` diambil dari [Google Fonts](https://github.com/google/fonts/tree/main/ofl) tanpa perubahan. `HankenGrotesk-SemiBold.ttf` adalah potongan tebal 600 dari font variabel yang sama, karena pustaka `ui` di Linux hanya membaca tebal bawaan sebuah berkas. Lisensinya SIL Open Font License 1.1, ada di `OFL-*.txt`.

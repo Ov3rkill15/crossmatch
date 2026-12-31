@@ -17,3 +17,27 @@ test "riwayat menyimpan status akhir dan mengurutkan dari yang terbaru" {
         assert recent_tasks(1)?.len() == 1
     }
 }
+
+test "memori, keputusan, dan giliran tersimpan" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        prepare_store()?
+        add_note("rupiah bulat", "Kamu")?
+        let n = all_notes()?[0].id
+        change_note(n, "it's rupiah")?
+        assert all_notes()?[0].text == "it's rupiah"
+        drop_note(n)?
+        assert all_notes()?.is_empty()
+        assert decision(1, "x")? is .None
+        decide(1, "x", false)?
+        assert decision(1, "x")? == .Some(false)
+        let a = record_start(Job { agent: .Claude, task: "satu", prompt: "p" }, 1)?
+        let b = record_start(Job { agent: .Codex, task: "satu", prompt: "p" }, 2)?
+        record_turn(a, a)?
+        record_turn(b, a)?
+        let c = record_start(Job { agent: .Codex, task: "cli", prompt: "q" }, 3)?
+        let rows = recent_turns(10)?
+        assert rows[0].message == c && rows[1].message == a && rows[2].message == a
+        record_touched(a, [Touched { path: "a.txt", added: 2, removed: 1 }])?
+        assert touched_of(a)?[0].added == 2
+    }
+}

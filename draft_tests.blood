@@ -1,0 +1,21 @@
+namespace aorta
+
+test "kotak pesan menyunting beberapa baris" {
+    let d = new_draft()
+    edit_draft(mut d, .Insert { text: "satu" })
+    edit_draft(mut d, .Insert { text: "\ndué" })
+    edit_draft(mut d, .Back)
+    assert draft_text(d) == "satu\ndu"
+    edit_draft(mut d, .Up { extend: false })
+    assert draft_selection(d).caret == 2
+    edit_draft(mut d, .Insert { text: "X" })
+    assert draft_text(d) == "saXtu\ndu"
+    edit_draft(mut d, .Undo)
+    assert draft_text(d) == "satu\ndu"
+    edit_draft(mut d, .Home { extend: false })
+    edit_draft(mut d, .End { extend: true })
+    edit_draft(mut d, .Delete)
+    assert draft_text(d) == "\ndu"
+    set_draft(mut d, "baru")
+    assert draft_text(d) == "baru" && draft_selection(d).caret == 4
+}

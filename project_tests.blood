@@ -1,0 +1,20 @@
+namespace aorta
+
+test "proyek terakhir diingat tanpa ganda dan tanpa folder yang hilang" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let file = projects_path(tmp.path())
+        assert recent_projects(file).is_empty()
+        let a = std.path.join(tmp.path(), "a")
+        let b = std.path.join(tmp.path(), "b")
+        for p in [a.clone(), b.clone()] {
+            std.sys.Fs.make_dir_all(std.path.join(p, ".git"))?
+            remember_project(file, p)?
+        }
+        remember_project(file, a)?
+        assert recent_projects(file) == [a.clone(), b.clone()]
+        remember_project(file, std.path.join(tmp.path(), "hilang"))?
+        assert recent_projects(file) == [a, b]
+    }
+}

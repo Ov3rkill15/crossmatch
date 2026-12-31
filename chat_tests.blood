@@ -1,0 +1,36 @@
+namespace aorta
+
+test "sebutan agent dibaca menurut urutan" {
+    assert mentioned("@codex, buat tes. @claude: bantu, @codex lagi") == [.Codex, .Claude]
+    assert mentioned("email a@claude.ai dan @claudette").is_empty()
+    assert plain_text("@claude tulis\nfitur") == "tulis fitur"
+}
+
+test "usulan memori dipisahkan dari jawaban" {
+    let (text, notes) = split_proposals("Selesai.\nMEMORI: harga bulat\n  MEMORI:\nMEMORI: harga bulat")
+    assert text == "Selesai."
+    assert notes == ["harga bulat"]
+}
+
+test "perintah memuat memori dan ucapan terbaru, dan tetap muat di satu argumen" {
+    let long: Vec<Said> = [ Said { who: "Codex", text: "$i ${std.text.repeat("é", 5000)}" } for i in 0..40u64 ]
+    let p = chat_prompt(.Claude, ["aturan satu"], long, std.text.repeat("x", 90_000))
+    assert p.contains("- aturan satu") && p.contains("[Codex]\n39 ") && !p.contains("[Codex]\n0 ")
+    assert p.len() < 128 * 1024
+}
+
+test "perubahan tiap giliran dihitung terpisah" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        test_repo(tmp.path())?
+        let tree = create_worktree(tmp.path(), "chat")?
+        let a = snapshot(tree)?
+        std.sys.write_text(std.path.join(tree.path, "baru.txt"), "1\n2\n")?
+        let b = snapshot(tree)?
+        std.sys.write_text(std.path.join(tree.path, "a.txt"), "lain\n")?
+        let c = snapshot(tree)?
+        assert touched_between(tree, a, b)? == [Touched { path: "baru.txt", added: 2, removed: 0 }]
+        assert touched_between(tree, b, c)? == [Touched { path: "a.txt", added: 1, removed: 1 }]
+    }
+}

@@ -48,7 +48,14 @@ priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, st
         let .Some(task) = show_tasks(load_entries(repo)?) else { return 0 }
         return merge_task(repo, task)?
     }
-    if args.len() == 1 && args[0] == "gui" { return run_desk(repo_root()?)? }
+    if args.len() == 1 && args[0] == "gui" {
+        // Dari pintasan Windows, foldernya bukan proyek; jendela membuka proyek terakhir.
+        let here = try { Option.Some(repo_root()?) } catch {
+            GitError { .. } => Option<str>.None
+            _ => ?
+        }
+        return run_gui(here)?
+    }
     if args.len() == 2 && args[0] == "merge" { return merge_task(repo_root()?, args[1])? }
     if args.len() == 2 && args[0] == "remove" {
         let repo = repo_root()?
