@@ -33,7 +33,7 @@ Di luar MVP: desktop, mobile, browser bawaan, integrasi Slack atau Linear.
 
 ## Tahapan
 
-- [ ] 0. Uji kelayakan. Selesai jika program Blood bisa menjalankan satu CLI, membaca keluarannya, dan menghentikannya.
+- [x] 0. Uji kelayakan. Selesai jika program Blood bisa menjalankan satu CLI, membaca keluarannya, dan menghentikannya.
 - [ ] 1. Satu agent: worktree, adapter pertama, tampilan diff. Selesai jika satu tugas beres tanpa menyentuh branch utama.
 - [ ] 2. Tiga agent. Selesai jika tiga worktree berjalan tanpa saling menimpa.
 - [ ] 3. Antrean tes. Selesai jika hanya satu compiler aktif pada satu waktu.
@@ -50,4 +50,4 @@ Berhenti dan tanya hanya kalau: Blood tidak bisa menjalankan proses, tes tetap g
 
 ## Catatan kemajuan
 
-(diisi selama pengerjaan)
+- 2026-12-31, tahap 0 selesai. Blood v0.0.28 di Ubuntu 24.04 (WSL2), Claude Code 2.1.358, Codex CLI 0.180.0, Antigravity CLI 1.6.7. Ketiga CLI dijalankan lewat Aorta, jawabannya terbaca, dan ketiganya berhasil dihentikan setelah 4 detik tanpa proses tersisa. Tes grup proses terbukti gagal saat penghentian grup dimatikan.
