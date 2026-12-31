@@ -5,13 +5,28 @@
 
 Crossmatch runs Claude Code, Codex, and Antigravity CLI side by side in one desktop app. Each chat works in its own git worktree. While the agents work, Crossmatch merges every chat's unfinished changes in the background, checks the result with the compiler, and tells an agent when its change does not fit with another chat. It is written in [Blood](https://github.com/anomalyco/blood).
 
-![The Crossmatch window: chats on the left, a conversation with Codex in the middle, and its changes on the right](docs/window.png)
+![Codex renames a function while Claude Code adds a call to the old name. Each change compiles, Crossmatch reports that the combination does not, and Claude Code adapts](docs/demo.gif)
 
 Compiler calls from all agents go through one queue. With three copies of a project running `blood check`, `blood test`, and `blood build` at the same time (without real agents), the queue lowered peak RAM from about 4.0 GiB to 1.5 GiB. The price is time: 87 seconds instead of 61. Measured with `bench/antrean.sh` on one computer, three rounds.
 
 Crossmatch is young, and Blood is pre-alpha. The interface is in Indonesian for now.
 
 ## Install
+
+### From a release
+
+For Ubuntu 24.04 or a similar x86-64 Linux, WSL2 included. Download the archive from the [latest release](../../releases/latest), then:
+
+```sh
+sudo apt install git curl unzip libxcb1 libxcb-randr0 libwayland-client0 libxkbcommon0 libharfbuzz0b \
+  libfontconfig1 libfreetype6 mesa-vulkan-drivers
+tar -xzf crossmatch-0.1.0-linux-x86_64.tar.gz
+cd crossmatch-0.1.0-linux-x86_64 && ./install.sh
+```
+
+The script installs to `~/.local` and, if needed, downloads [wgpu-native](https://github.com/gfx-rs/wgpu-native) to `/usr/local/lib` with sudo. You need Blood itself only for Blood projects.
+
+### From source
 
 You need Linux x86-64 (tested on Ubuntu 24.04 under WSL2) with `git`, `clang` 18 or newer, and `flock` (part of util-linux). Crossmatch is pinned to Blood **v0.0.28**, because Blood changes often.
 
@@ -33,7 +48,7 @@ install -Dm755 crossmatch ~/.local/bin/crossmatch
 
 ### Desktop app
 
-`crossmatch gui` opens its own window, not a browser page. On Windows the window is shown through WSLg, which comes with WSL2. The other commands work without this step. For the window, install Clang 19, the display libraries, and [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29, then build again:
+`crossmatch gui` opens its own window, not a browser page. On Windows the window is shown through WSLg, which comes with WSL2. The other commands work without the display libraries. When you build from source, install Clang 19, the display libraries, and [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29, then build again:
 
 ```sh
 sudo apt install unzip clang-19 lld-19 libwayland-dev wayland-protocols libxcb1-dev libxcb-randr0-dev \

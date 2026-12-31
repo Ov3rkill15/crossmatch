@@ -5,9 +5,26 @@
 
 Crossmatch menjalankan Claude Code, Codex, dan Antigravity CLI dalam satu aplikasi. Tiap chat bekerja di git worktree sendiri. Selagi agent bekerja, Crossmatch menggabungkan hasil sementara semua chat di belakang layar, memeriksanya dengan compiler, dan memberi tahu agent yang perubahannya tidak cocok dengan chat lain. Ditulis dengan [Blood](https://github.com/anomalyco/blood). Rencana dan catatan kemajuannya ada di [PLAN.md](PLAN.md).
 
+![Codex mengganti nama fungsi selagi Claude Code menambah panggilan ke nama lama. Masing-masing lolos, Crossmatch melaporkan gabungannya ditolak, lalu Claude Code menyesuaikan](docs/demo.gif)
+
 Panggilan compiler dari semua agent diantrekan. Dengan tiga salinan proyek yang menjalankan `blood check`, `blood test`, dan `blood build` bersamaan (tanpa agent asli), antrean menurunkan RAM puncak dari sekitar 4,0 GiB ke 1,5 GiB. Bayarannya waktu: 87 detik, bukan 61. Diukur dengan `bench/antrean.sh` di satu komputer, tiga putaran.
 
 ## Memasang
+
+### Dari rilis
+
+Untuk Ubuntu 24.04 atau Linux x86-64 yang setara, termasuk WSL2. Unduh arsipnya dari [rilis terbaru](../../releases/latest), lalu:
+
+```sh
+sudo apt install git curl unzip libxcb1 libxcb-randr0 libwayland-client0 libxkbcommon0 libharfbuzz0b \
+  libfontconfig1 libfreetype6 mesa-vulkan-drivers
+tar -xzf crossmatch-0.1.0-linux-x86_64.tar.gz
+cd crossmatch-0.1.0-linux-x86_64 && ./install.sh
+```
+
+Skripnya memasang ke `~/.local` dan, jika perlu, mengunduh [wgpu-native](https://github.com/gfx-rs/wgpu-native) ke `/usr/local/lib` dengan sudo. Blood sendiri hanya dibutuhkan untuk proyek Blood.
+
+### Dari kode sumber
 
 Butuh Linux x86-64 (diuji di Ubuntu 24.04 pada WSL2) dengan `git`, `clang` 18 atau lebih baru, dan `flock` (bagian dari util-linux). Crossmatch dikunci ke Blood **v0.0.28**, karena Blood masih pre-alpha dan sering berubah.
 
@@ -29,7 +46,7 @@ install -Dm755 crossmatch ~/.local/bin/crossmatch
 
 ### Aplikasi desktop
 
-`crossmatch gui` membuka jendela sendiri, bukan halaman browser. Di Windows, jendelanya tampil lewat WSLg bawaan WSL2. Perintah lain tetap jalan tanpa langkah ini. Untuk jendelanya, pasang Clang 19, pustaka tampilan, dan [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29, lalu bangun ulang:
+`crossmatch gui` membuka jendela sendiri, bukan halaman browser. Di Windows, jendelanya tampil lewat WSLg bawaan WSL2. Perintah lain tetap jalan tanpa pustaka tampilan. Kalau membangun dari kode sumber, pasang Clang 19, pustaka tampilan, dan [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29, lalu bangun ulang:
 
 ```sh
 sudo apt install unzip clang-19 lld-19 libwayland-dev wayland-protocols libxcb1-dev libxcb-randr0-dev \
