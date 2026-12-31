@@ -61,6 +61,30 @@ pub fn clashing(fit: Option<Fit>, path: str) -> bool {
     false
 }
 
+/// Berkas dari dua chat yang tidak cocok, yang disebut compiler atau yang pertama diubah.
+pub fn torn_pairs(fit: Option<Fit>, a: Atlas) -> Vec<(u64, u64)> {
+    let .Some(x) = fit else { return [] }
+    let out: Vec<(u64, u64)> = []
+    for c in x.clashes {
+        let from = blamed(x, c.task, c.detail)
+        let to = blamed(x, c.other, c.detail)
+        for i in 0..a.spots.len() {
+            if a.spots[i].note || !from.contains(a.spots[i].label) { continue }
+            for j in 0..a.spots.len() { if i != j && !a.spots[j].note && to.contains(a.spots[j].label) && out.len() < 40 { out.push((i, j)) } }
+        }
+    }
+    out
+}
+
+priv fn blamed(fit: Fit, task: str, detail: str) -> Vec<str> {
+    for i in 0..fit.tasks.len() {
+        if fit.tasks[i] != task || fit.changed[i].is_empty() { continue }
+        let named: Vec<str> = [ f.clone() for f in fit.changed[i] if detail.contains(f) ]
+        return if named.is_empty() { [fit.changed[i][0].clone()] } else { named }
+    }
+    []
+}
+
 priv fn spot_ink(s: Pane, spot: Spot) -> ui.Color {
     if spot.note { return GOLD }
     if clashing(s.board.fit, spot.label) { return RED }
@@ -131,6 +155,12 @@ priv fn draw_field(s: Pane, a: Atlas, w: f32, h: f32, mut v: ui.View<Act>) {
             }
             from = to
         }
+        let torn = torn_pairs(s.board.fit, a)
+        if !torn.is_empty() {
+            v.canvas_static("torn", ui.Size { w, h }) { mut c =>
+                for t in torn { c.line(ui.canvas.Pt { x: at[t.0].0, y: at[t.0].1 }, ui.canvas.Pt { x: at[t.1].0, y: at[t.1].1 }, ui.canvas.StrokeStyle { width: 1.8, ink: RED, dash_period: 9.0, dash_duty: 0.6 }) }
+            }
+        }
         from = 0
         while from < a.spots.len() {
             let to = std.num.min(a.spots.len(), from + PER_CANVAS / 2)
@@ -180,13 +210,18 @@ priv fn labels(s: Pane, a: Atlas, at: Vec<(f32, f32)>, inks: Vec<ui.Color>, lit:
         rank[best] = 0
         let text = spot_name(a.spots[best])
         let wide = v.measure_text(text, font)
-        let box = ui.Rect.new(std.num.max(2.0, std.num.min(w - wide - 2.0, at[best].0 - wide / 2.0)), at[best].1 + spot_size(a.spots[best]) + 1.0, wide, 15.0)
-        let free = s.map.pick == .Some(best)
-        if !free {
-            let hit = false
-            for t in taken { if box.x < t.x + t.w && t.x < box.x + box.w && box.y < t.y + t.h && t.y < box.y + box.h { hit = true } }
-            if hit { continue }
+        let r = spot_size(a.spots[best])
+        let middle = std.num.max(2.0, std.num.min(w - wide - 2.0, at[best].0 - wide / 2.0))
+        // Di bawah titiknya, atau di atas, kanan, lalu kiri jika tempatnya terpakai.
+        let spots = [(middle, at[best].1 + r + 1.0), (middle, at[best].1 - r - 16.0), (at[best].0 + r + 4.0, at[best].1 - 8.0), (at[best].0 - r - 4.0 - wide, at[best].1 - 8.0)]
+        let found: Option<ui.Rect> = if s.map.pick == .Some(best) { .Some(ui.Rect.new(spots[0].0, spots[0].1, wide, 15.0)) } else { .None }
+        for p in spots {
+            if found is .Some(_) { break }
+            let hit = p.0 < 0.0 || p.0 + wide > w || p.1 < 0.0
+            for t in taken { if p.0 < t.x + t.w && t.x < p.0 + wide && p.1 < t.y + t.h && t.y < p.1 + 15.0 { hit = true } }
+            if !hit { found = .Some(ui.Rect.new(p.0, p.1, wide, 15.0)) }
         }
+        let .Some(box) = found else { continue }
         taken.push(box)
         out.push(Label { spot: best, text, x: box.x, y: box.y })
     }

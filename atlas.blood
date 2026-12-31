@@ -6,6 +6,8 @@ namespace aorta
 
 /// Berkas terbanyak yang digambar, supaya petanya tetap terbaca dan ringan.
 priv const MAX_FILES: u64 = 240
+/// Berkas tanpa hubungan per baris.
+priv const ALONE_PER_ROW: u64 = 6
 /// Simbol per panggilan ke compiler.
 priv const NAMES_PER_CALL: u64 = 800
 priv const MAX_READ: u64 = 400_000
@@ -268,7 +270,28 @@ priv fn arrange(files: Vec<str>, notes: Vec<str>, ties: Map<(u64, u64), u64>, pr
         spots[t.from].links += 1
         spots[t.to].links += 1
     }
-    settle(mut spots, out)
+    // Yang terhubung ditata bersama; yang sendirian berbaris di bawahnya.
+    let joined: Vec<Spot> = []
+    let order: Vec<u64> = []
+    let single: Vec<u64> = []
+    for i in 0..spots.len() {
+        order.push(joined.len())
+        if spots[i].links > 0 { joined.push(spots[i].clone()) } else { single.push(i) }
+    }
+    settle(mut joined, [ Tie { from: order[t.from], to: order[t.to], count: t.count } for t in out ])
+    let rows = (single.len() + ALONE_PER_ROW - 1) / ALONE_PER_ROW
+    let share = if joined.is_empty() { 2.0 } else { std.num.min(1.0, rows.to_f32() * 0.15) }
+    for i in 0..spots.len() {
+        if spots[i].links == 0 { continue }
+        spots[i].x = joined[order[i]].x
+        spots[i].y = (joined[order[i]].y + 1.0) / 2.0 * (2.0 - share - (if rows > 0 { 0.12 } else { 0.0 })) - 1.0
+    }
+    for k in 0..single.len() {
+        let row = k / ALONE_PER_ROW
+        let across = std.num.min(ALONE_PER_ROW, single.len() - row * ALONE_PER_ROW)
+        spots[single[k]].x = if across == 1 { 0.0 } else { (k % ALONE_PER_ROW).to_f32() / (across - 1).to_f32() * 2.0 - 1.0 }
+        spots[single[k]].y = 1.0 - share + (row.to_f32() + 1.0) / rows.to_f32() * share
+    }
     Atlas { spots, ties: out, left_out: files.len() - kept, problem: problem.clone() }
 }
 
@@ -310,13 +333,13 @@ priv fn settle(mut spots: Vec<Spot>, ties: Vec<Tie>) {
             let dx = spots[t.from].x - spots[t.to].x
             let dy = spots[t.from].y - spots[t.to].y
             // Berkas yang dipakai semua orang tidak boleh menarik semuanya ke satu titik.
-            let f = std.f32.sqrt(dx * dx + dy * dy) / k / std.f32.sqrt(std.num.max(spots[t.from].links, spots[t.to].links).to_f32())
+            let f = 0.55 * std.f32.sqrt(dx * dx + dy * dy) / k / std.f32.sqrt(std.num.max(spots[t.from].links, spots[t.to].links).to_f32())
             push[t.from] = (push[t.from].0 - dx * f, push[t.from].1 - dy * f)
             push[t.to] = (push[t.to].0 + dx * f, push[t.to].1 + dy * f)
         }
         for i in 0..n {
-            let px = push[i].0 - spots[i].x * 0.6
-            let py = push[i].1 - spots[i].y * 0.6
+            let px = push[i].0 - spots[i].x * 0.9
+            let py = push[i].1 - spots[i].y * 0.9
             let len = std.num.max(std.f32.sqrt(px * px + py * py), 0.0001)
             let step = std.num.min(len, heat)
             spots[i].x += px / len * step
@@ -333,8 +356,10 @@ priv fn settle(mut spots: Vec<Spot>, ties: Vec<Tie>) {
     }
     let w = std.num.max(x1 - x0, 0.001)
     let h = std.num.max(y1 - y0, 0.001)
+    // Peta kecil tidak perlu direntangkan sampai ke tepi.
+    let reach = std.num.min(1.0, 0.35 + n.to_f32() * 0.05)
     for i in 0..n {
-        spots[i].x = (spots[i].x - x0) / w * 2.0 - 1.0
-        spots[i].y = (spots[i].y - y0) / h * 2.0 - 1.0
+        spots[i].x = ((spots[i].x - x0) / w * 2.0 - 1.0) * reach
+        spots[i].y = ((spots[i].y - y0) / h * 2.0 - 1.0) * reach
     }
 }
