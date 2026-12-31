@@ -1,0 +1,16 @@
+namespace aorta
+
+test "riwayat menyimpan status akhir dan mengurutkan dari yang terbaru" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        prepare_store()?
+        prepare_store()?
+        let first = record_start(Job { agent: .Codex, task: "satu", prompt: "it's" }, 100)?
+        let _ = record_start(Job { agent: .Claude, task: "dua", prompt: "x" }, 110)?
+        record_end(first, status_text(.TimedOut), 160)?
+        let rows = recent_tasks(10)?
+        assert rows.len() == 2
+        assert rows[0].task == "dua" && rows[0].status == "berjalan" && rows[0].ended_at is .None
+        assert rows[1].agent == "codex" && rows[1].status == "batas waktu" && rows[1].ended_at == .Some(160)
+        assert recent_tasks(1)?.len() == 1
+    }
+}

@@ -81,3 +81,10 @@ pub fn printable(text: str) -> str {
     }
     out
 }
+
+/// Menghapus worktree dan branch `tree`. Git menolak jika ada perubahan yang belum di-commit atau
+/// commit yang belum digabung ke HEAD `repo`.
+pub fn discard_worktree(repo: str, tree: Worktree) needs { std.sys.Process } fails { std.sys.IoError, GitError } {
+    let _ = git(repo, ["worktree", "remove", tree.path.clone()])?
+    let _ = git(repo, ["branch", "-d", tree.branch.clone()])?
+}

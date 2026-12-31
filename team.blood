@@ -1,0 +1,63 @@
+/// Menjalankan beberapa agent sekaligus, masing-masing di worktree sendiri.
+namespace aorta
+
+/// Agent yang boleh berjalan bersamaan, supaya kuota tidak cepat habis.
+pub const MAX_PARALLEL: u64 = 3
+
+/// Satu tugas untuk satu agent.
+@derive(Eq)
+pub struct Job {
+    agent: Agent,
+    task: str,
+    prompt: str,
+}
+
+/// Menjalankan semua `cmds` bersamaan, paling banyak `MAX_PARALLEL`, dan mengembalikan hasilnya
+/// sesuai urutan. Ctrl-C, SIGTERM, atau SIGHUP menghentikan semuanya beserta proses anaknya.
+pub fn run_all(cmds: Vec<std.sys.Command>, limit_ns: u64) -> Vec<Result<AgentRun, std.sys.IoError>> needs { std.sys.Process, std.sys.Clock, std.sys.Signals, std.tasks.Tasks } fails { std.sys.IoError } {
+    let watcher = std.sys.Signals.open([.Int, .Term, .Hup])?
+    let cancel = std.sync.Atomic.new(false)
+    let watch_error: Option<std.sys.IoError> = .None
+    let results = scope {
+        let work = fork {
+            std.tasks.for_n_bounded(cmds.len(), MAX_PARALLEL) { i => try run_agent(cmds[i], limit_ns, cancel) }
+        }
+        while !work.is_finished() {
+            try {
+                if std.sys.Signals.wait(watcher, .Some(100_000_000))? is .Some(_) { cancel.store(true, .Release) }
+            } catch {
+                // Tanpa pemantau sinyal, agent tidak bisa dibatalkan, jadi hentikan semuanya.
+                e => {
+                    cancel.store(true, .Release)
+                    watch_error = .Some(e)
+                    break
+                }
+            }
+        }
+        work.join_ok()
+    }
+    watcher.close()?
+    if watch_error is .Some(e) { fail e }
+    results
+}
+
+/// Membuat worktree untuk semua `jobs`. Jika salah satu gagal, yang sudah dibuat dihapus lagi;
+/// isinya masih sama dengan commit awal.
+pub fn create_worktrees(repo: str, jobs: Vec<Job>) -> Vec<Worktree> needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
+    let trees: Vec<Worktree> = []
+    for job in jobs {
+        try {
+            trees.push(create_worktree(repo, job.task)?)
+        } catch {
+            e => {
+                for tree in trees {
+                    discard_worktree(repo, tree) catch {
+                        _ => fail GitError { message: "worktree ${tree.path} gagal dibuang; hapus dengan git worktree remove" },
+                    }
+                }
+                fail e
+            }
+        }
+    }
+    trees
+}

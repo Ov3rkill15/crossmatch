@@ -1,0 +1,44 @@
+/// Riwayat tugas di SQLite (`<repo>/.aorta/riwayat.db`).
+namespace aorta
+
+/// Satu baris riwayat.
+@derive(sql.Row, Eq, Show)
+pub struct Record {
+    id: i64,
+    task: str,
+    agent: str,
+    status: str,
+    started_at: i64,
+    ended_at: Option<i64>,
+}
+
+/// Menyiapkan tabel jika belum ada.
+pub fn prepare_store() needs { sql.Db } fails { sql.Error } {
+    sql.exec_script("CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, task TEXT NOT NULL, agent TEXT NOT NULL, prompt TEXT NOT NULL, status TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER)")?
+}
+
+/// Mencatat `job` sebagai berjalan sejak `now` (detik Unix) dan mengembalikan id-nya.
+pub fn record_start(job: Job, now: i64) -> i64 needs { sql.Db } fails { sql.Error } {
+    let agent = agent_name(job.agent)
+    sql"INSERT INTO tasks(task, agent, prompt, status, started_at) VALUES(${job.task}, $agent, ${job.prompt}, 'berjalan', $now) RETURNING id".scalar<i64>()?
+}
+
+/// Mencatat `status` akhir tugas `id`.
+pub fn record_end(id: i64, status: str, now: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"UPDATE tasks SET status = $status, ended_at = $now WHERE id = $id".exec()?
+}
+
+/// Paling banyak `limit` tugas, dari yang terbaru.
+pub fn recent_tasks(limit: i64) -> Vec<Record> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, task, agent, status, started_at, ended_at FROM tasks ORDER BY id DESC LIMIT $limit".query_as<Record>()?
+}
+
+/// Status yang disimpan untuk hasil sebuah agent.
+pub fn status_text(end: End) -> str {
+    match end {
+        .Exited { exit: .Code { code: 0 } } => "selesai",
+        .Exited { .. } => "gagal",
+        .TimedOut => "batas waktu",
+        .Cancelled => "dibatalkan",
+    }
+}

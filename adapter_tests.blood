@@ -22,22 +22,25 @@ priv fn gone(pid: u64) -> bool needs { std.sys.Process, std.sys.Clock } {
     false
 }
 
-test "perintah tiap agent menjaga prompt tetap satu argumen" {
-    let prompt = "satu; rm -rf \"dua\""
-    let .Some(claude) = agent_command(.Claude, .Read, prompt, "/w") else { assert false; return }
-    assert claude.program == "claude" && claude.cwd == "/w"
-    assert claude.args == ["-p", prompt.clone()]
-    let .Some(codex) = agent_command(.Codex, .Read, prompt, "") else { assert false; return }
-    assert codex.args == ["exec", "--color", "never", "--sandbox", "read-only", "--", prompt.clone()]
-    let .Some(agy) = agent_command(.Antigravity, .Read, prompt, "") else { assert false; return }
-    assert agy.args == ["--no-server", "-p", prompt.clone()]
+/// Menjalankan `script` tanpa pembatalan.
+priv fn run_sh(script: str, limit_ns: u64) -> AgentRun needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let cancel = std.sync.Atomic.new(false)
+    run_agent(sh(script), limit_ns, cancel)?
 }
 
-test "akses ubah memakai sandbox dan hanya untuk agent yang diizinkan" {
-    let .Some(codex) = agent_command(.Codex, .Edit, "x", "") else { assert false; return }
-    assert codex.args.contains("workspace-write")
-    assert agent_command(.Claude, .Edit, "x", "") is .None
-    assert agent_command(.Antigravity, .Edit, "x", "") is .None
+test "perintah tiap agent menjaga prompt tetap satu argumen" {
+    let prompt = "satu; rm -rf \"dua\""
+    for agent in [Agent.Claude, Agent.Codex, Agent.Antigravity] {
+        let cmd = agent_command(agent, .Read, prompt, "/w")
+        assert cmd.cwd == "/w"
+        assert cmd.args[cmd.args.len() - 1] == prompt
+    }
+}
+
+test "akses ubah tidak pernah melewati izin atau sandbox CLI" {
+    assert agent_command(.Claude, .Edit, "x", "").args == ["--permission-mode", "acceptEdits", "-p", "x"]
+    assert agent_command(.Codex, .Edit, "x", "").args == ["exec", "--color", "never", "--sandbox", "workspace-write", "--", "x"]
+    assert agent_command(.Antigravity, .Edit, "x", "").args == ["--no-server", "--sandbox", "--mode", "accept-edits", "-p", "x"]
 }
 
 test "nama agent yang tidak dikenal ditolak" {
@@ -47,26 +50,26 @@ test "nama agent yang tidak dikenal ditolak" {
 
 test "membaca stdout, stderr, dan kode keluar" {
     provide { std.sys.Host } {
-        let run = run_agent(sh("echo halo; echo salah >&2; exit 3"), 10_000_000_000)?
+        let run = run_sh("echo halo; echo salah >&2; exit 3", 10_000_000_000)?
         assert run.stdout == "halo\n"
         assert run.stderr == "salah\n"
-        assert run.exit == .Some(.Code { code: 3 })
+        assert run.end == .Exited { exit: .Code { code: 3 } }
     }
 }
 
 test "keluaran besar di kedua aliran tidak macet" {
     provide { std.sys.Host } {
-        let run = run_agent(sh("head -c 300000 /dev/zero | tr '\\0' e >&2; head -c 300000 /dev/zero | tr '\\0' o"), 20_000_000_000)?
+        let run = run_sh("head -c 300000 /dev/zero | tr '\\0' e >&2; head -c 300000 /dev/zero | tr '\\0' o", 20_000_000_000)?
         assert run.stdout.len() == 300000
         assert run.stderr.len() == 300000
-        assert run.exit == .Some(.Code { code: 0 })
+        assert run.end == .Exited { exit: .Code { code: 0 } }
     }
 }
 
 test "batas waktu menghentikan proses beserta anaknya dan menyimpan keluaran awal" {
     provide { std.sys.Host } {
-        let run = run_agent(sh("sleep 60 & echo $$!; wait"), 500_000_000)?
-        assert run.exit == .None
+        let run = run_sh("sleep 60 & echo $$!; wait", 500_000_000)?
+        assert run.end == .TimedOut
         let grandchild = std.num.parse_u64(run.stdout.trim())?
         assert grandchild > 0
         assert gone(run.pid.to_u64())
@@ -76,8 +79,8 @@ test "batas waktu menghentikan proses beserta anaknya dan menyimpan keluaran awa
 
 test "proses yang menutup stdout tetapi tidak selesai tetap dihentikan" {
     provide { std.sys.Host } {
-        let run = run_agent(sh("exec >&- 2>&-; exec sleep 60"), 500_000_000)?
-        assert run.exit == .None
+        let run = run_sh("exec >&- 2>&-; exec sleep 60", 500_000_000)?
+        assert run.end == .TimedOut
         assert gone(run.pid.to_u64())
     }
 }
@@ -85,7 +88,7 @@ test "proses yang menutup stdout tetapi tidak selesai tetap dihentikan" {
 test "program yang tidak ada gagal dengan NotFound" {
     provide { std.sys.Host } {
         let kind: Option<std.sys.IoKind> = try {
-            let _ = run_agent(std.sys.command("aorta-tidak-ada"), 1_000_000_000)?
+            let _ = run_agent(std.sys.command("aorta-tidak-ada"), 1_000_000_000, std.sync.Atomic.new(false))?
             .None
         } catch {
             std.sys.IoError { kind, .. } => .Some(kind),

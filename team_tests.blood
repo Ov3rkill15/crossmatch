@@ -1,0 +1,57 @@
+namespace aorta
+
+test "semua perintah berjalan bersamaan dan hasilnya tetap berurutan" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let start = std.sys.Clock.now()
+        let runs = run_all([sh("sleep 1; echo a"), sh("sleep 1; echo b"), sh("sleep 1; echo c")], 10_000_000_000)?
+        assert std.sys.Clock.now() - start < 2_500_000_000
+        let text = ""
+        for r in runs {
+            let .Ok(run) = r else { assert false; return }
+            text.push(run.stdout)
+        }
+        assert text == "a\nb\nc\n"
+    }
+}
+
+test "satu perintah gagal tidak menghentikan yang lain" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let runs = run_all([std.sys.command("aorta-tidak-ada"), sh("echo ok")], 10_000_000_000)?
+        assert runs[0].is_err()
+        assert runs[1].is_ok()
+    }
+}
+
+test "sinyal menghentikan semua agent" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        // Anak ini mengirim SIGINT ke Aorta (induknya), seperti Ctrl-C.
+        let runs = run_all([sh("sleep 0.5; kill -INT $$PPID; sleep 60"), sh("sleep 60")], 20_000_000_000)?
+        for r in runs {
+            let .Ok(run) = r else { assert false; return }
+            assert run.end == .Cancelled
+            assert gone(run.pid.to_u64())
+        }
+    }
+}
+
+test "kegagalan membuat satu worktree membatalkan semuanya" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let repo = tmp.path()
+        test_repo(repo)?
+        let refused = try {
+            let _ = create_worktrees(repo, [
+                Job { agent: .Codex, task: "satu", prompt: "x" },
+                Job { agent: .Claude, task: "Salah", prompt: "x" },
+            ])?
+            false
+        } catch {
+            GitError { .. } => true,
+            _ => ?,
+        }
+        assert refused
+        assert git(repo, ["branch", "--list", "aorta/*"])? == ""
+        assert !std.sys.Fs.exists(worktree_path(repo, "satu"))?
+    }
+}

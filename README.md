@@ -15,12 +15,16 @@ blood check
 blood test
 blood build
 ./aorta ask claude 60 "Jelaskan repo ini"
-./aorta run codex perbaiki-login 600 "Perbaiki bug login"
+./aorta run 600 codex perbaiki-login "Perbaiki bug login" claude tes-login "Tulis tes untuk login"
 ./aorta diff perbaiki-login
+./aorta log
 ```
 
 - `ask` menjalankan agent (`claude`, `codex`, atau `agy`) dalam mode baca.
-- `run` membuat worktree dan branch `aorta/TUGAS` dari commit terakhir, menjalankan agent di sana, lalu menampilkan perubahannya. Branch utama tidak disentuh. Saat ini hanya `codex` yang boleh mengubah file.
+- `run` menerima satu tugas atau lebih (agent, nama tugas, prompt) dan menjalankan paling banyak tiga sekaligus. Tiap tugas mendapat worktree dan branch `aorta/TUGAS` dari commit terakhir, lalu perubahannya ditampilkan. Branch utama tidak disentuh.
 - `diff` menampilkan lagi perubahan sebuah tugas.
+- `log` menampilkan 20 tugas terakhir.
 
-Angka setelah nama adalah batas waktu dalam detik. Jika habis, Aorta menghentikan CLI beserta semua proses anaknya dan keluar dengan kode 124. Worktree disimpan di `.aorta/`, yang diabaikan git. Worktree memisahkan file, tetapi bukan sandbox.
+Agent boleh mengubah file tanpa bertanya, tetapi hanya lewat mode bawaan CLI: `acceptEdits` di Claude Code, `workspace-write` di Codex, dan `accept-edits` dengan `--sandbox` di Antigravity. Mode yang melewati semua izin tidak pernah dipakai.
+
+Angka adalah batas waktu dalam detik. Jika habis, Aorta menghentikan CLI beserta semua proses anaknya dan keluar dengan kode 124. Ctrl-C menghentikan semua agent (kode 130). Worktree disimpan di `.aorta/`, yang diabaikan git. Worktree memisahkan file, tetapi bukan sandbox.
