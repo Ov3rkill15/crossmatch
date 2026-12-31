@@ -3,7 +3,7 @@ namespace aorta
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random } {
     try {
-        provide { std.tasks.PoolTasks } { command(std.os.args())? }
+        provide { std.tasks.PoolTasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } { command(std.os.args())? }
     } catch {
         std.sys.IoError { path, .. } => {
             std.sys.Stdio.eprintln("gagal menjalankan atau membaca: $path")
@@ -20,7 +20,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
     }
 }
 
-priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, GitError, sql.Error } {
+priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random, std.sys.Env, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } fails { std.sys.IoError, GitError, sql.Error } {
     if args.len() == 4 && args[0] == "ask" {
         let .Some(agent) = parse_agent(args[1]) else { return usage() }
         let .Some(limit) = parse_limit(args[2]) else { return usage() }
@@ -42,6 +42,11 @@ priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, st
         let tree = open_worktree(repo_root()?, args[1])?
         std.sys.Stdio.write_out(printable(worktree_diff(tree)?))?
         return 0
+    }
+    if args.len() == 1 && args[0] == "tui" {
+        let repo = repo_root()?
+        let .Some(task) = show_tasks(load_entries(repo)?) else { return 0 }
+        return merge_task(repo, task)?
     }
     if args.len() == 2 && args[0] == "merge" { return merge_task(repo_root()?, args[1])? }
     if args.len() == 2 && args[0] == "remove" {
@@ -96,6 +101,27 @@ priv fn run_jobs(repo: str, jobs: Vec<Job>, limit: u64) -> u8 needs { std.sys.St
         }
         worst
     }
+}
+
+/// Tugas terakhir beserta diff-nya, satu entri untuk tiap nama tugas.
+priv fn load_entries(repo: str) -> Vec<Entry> needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { std.sys.IoError, GitError, sql.Error } {
+    let records = provide { sql.sqlite.Open(store_path(repo), sql.sqlite.OpenOptions {}) } {
+        prepare_store()?
+        recent_tasks(20)?
+    }
+    let entries: Vec<Entry> = []
+    let seen: Set<str> = Set.new()
+    for r in records {
+        if seen.insert(r.task.clone()) {
+            let diff: Option<Vec<str>> = if std.sys.Fs.exists(worktree_path(repo, r.task))? {
+                .Some(printable(worktree_diff(open_worktree(repo, r.task)?)?).lines())
+            } else {
+                .None
+            }
+            entries.push(Entry { task: r.task.clone(), label: "${r.agent} ${r.task} (${r.status})", diff })
+        }
+    }
+    entries
 }
 
 /// Meminta persetujuan untuk `task`, lalu menggabungkannya.
@@ -170,7 +196,7 @@ priv fn report(label: str, result: Result<AgentRun, std.sys.IoError>) -> u8 need
 }
 
 priv fn usage() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("pakai:\n  aorta ask AGENT DETIK PROMPT\n  aorta run DETIK AGENT TUGAS PROMPT [AGENT TUGAS PROMPT]...\n  aorta diff TUGAS\n  aorta merge TUGAS\n  aorta remove TUGAS\n  aorta log\nAGENT: claude, codex, agy")
+    std.sys.Stdio.eprintln("pakai:\n  aorta ask AGENT DETIK PROMPT\n  aorta run DETIK AGENT TUGAS PROMPT [AGENT TUGAS PROMPT]...\n  aorta diff TUGAS\n  aorta merge TUGAS\n  aorta remove TUGAS\n  aorta log\n  aorta tui\nAGENT: claude, codex, agy")
     2
 }
 

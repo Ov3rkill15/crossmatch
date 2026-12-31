@@ -9,7 +9,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 real=$(command -v blood)
 shim=$HOME/.cache/aorta/bin
 [ -x "$shim/blood" ] || { echo "jalankan 'aorta run' sekali dulu agar antrean terpasang" >&2; exit 1; }
-work=$(mktemp -d); trap 'pkill -g "${group:-0}" 2>/dev/null || true; rm -rf "$work"' EXIT
+work=$(mktemp -d); trap '[ -z "${group:-}" ] || pkill -g "$group" || true; rm -rf "$work"' EXIT
 
 # Total PSS (KiB) proses blood dan clang di bawah grup proses $1: halaman bersama tidak dihitung ganda.
 pss() {

@@ -1,30 +1,60 @@
 # Aorta
 
-Orkestrator untuk Claude Code, Codex, dan Antigravity CLI, ditulis dengan [Blood](https://github.com/anomalyco/blood). Masih dalam pengembangan; rencananya di [PLAN.md](PLAN.md).
+Aorta menjalankan Claude Code, Codex, dan Antigravity CLI secara paralel, masing-masing di git worktree sendiri, dan mengantrekan compiler [Blood](https://github.com/anomalyco/blood) di antara mereka. Ditulis dengan Blood. Rencana dan catatan kemajuannya ada di [PLAN.md](PLAN.md).
 
-## Lingkungan
+Dengan tiga agent yang menjalankan `blood check`, `blood test`, dan `blood build` bersamaan, antrean menurunkan RAM puncak dari sekitar 4,0 GiB ke 1,5 GiB. Bayarannya waktu: 87 detik, bukan 61. Diukur dengan `bench/antrean.sh` di satu komputer, tiga putaran.
 
-- WSL2 dengan Ubuntu 24.04
-- Clang 18
-- Blood **v0.0.28** (dikunci; Blood masih pre-alpha)
+## Memasang
 
-## Menjalankan
+Butuh Linux x86-64 (diuji di Ubuntu 24.04 pada WSL2) dengan `git`, `clang` 16 atau lebih baru, dan `flock` (bagian dari util-linux). Aorta dikunci ke Blood **v0.0.28**, karena Blood masih pre-alpha dan sering berubah.
 
 ```sh
-blood check
-blood test
-blood build
-./aorta ask claude 60 "Jelaskan repo ini"
-./aorta run 600 codex perbaiki-login "Perbaiki bug login" claude tes-login "Tulis tes untuk login"
-./aorta diff perbaiki-login
-./aorta log
+sudo apt install clang git curl
+curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.28
+export PATH="$PATH:$HOME/.blood/bin"
 ```
 
-- `ask` menjalankan agent (`claude`, `codex`, atau `agy`) dalam mode baca.
-- `run` menerima satu tugas atau lebih (agent, nama tugas, prompt) dan menjalankan paling banyak tiga sekaligus. Tiap tugas mendapat worktree dan branch `aorta/TUGAS` dari commit terakhir, lalu perubahannya ditampilkan. Branch utama tidak disentuh.
-- `diff` menampilkan lagi perubahan sebuah tugas.
-- `log` menampilkan 20 tugas terakhir.
+Taruh Blood di belakang `PATH` seperti di atas, juga di `~/.profile`. Kalau di depan, shell login yang dipakai sebagian CLI melewati antrean; Aorta memberi peringatan jika itu terjadi.
 
-Agent boleh mengubah file tanpa bertanya, tetapi hanya lewat mode bawaan CLI: `acceptEdits` di Claude Code, `workspace-write` di Codex, dan `accept-edits` dengan `--sandbox` di Antigravity. Mode yang melewati semua izin tidak pernah dipakai.
+Lalu, di folder repo ini:
 
-Angka adalah batas waktu dalam detik. Jika habis, Aorta menghentikan CLI beserta semua proses anaknya dan keluar dengan kode 124. Ctrl-C menghentikan semua agent (kode 130). Worktree disimpan di `.aorta/`, yang diabaikan git. Worktree memisahkan file, tetapi bukan sandbox.
+```sh
+blood test
+blood build
+install -Dm755 aorta ~/.local/bin/aorta
+```
+
+Pasang dan login ke CLI yang ingin dipakai (`claude`, `codex`, `agy`). Aorta hanya memanggil perintahnya, dan tidak membaca atau menyimpan token.
+
+## Memakai
+
+Jalankan di dalam repo git yang sudah punya minimal satu commit:
+
+```sh
+aorta run 600 codex login "Tambahkan fitur login" claude tes-login "Tulis tes untuk login"
+aorta tui
+aorta merge login
+```
+
+| Perintah | Fungsi |
+|---|---|
+| `ask AGENT DETIK PROMPT` | Bertanya ke satu agent dalam mode baca |
+| `run DETIK AGENT TUGAS PROMPT ...` | Menjalankan satu tugas atau lebih, paling banyak tiga sekaligus |
+| `tui` | Melihat tugas dan diff-nya, lalu memilih yang akan digabung |
+| `diff TUGAS` | Menampilkan perubahan sebuah tugas |
+| `merge TUGAS` | Menampilkan perubahan, meminta persetujuan, lalu menggabungkannya ke branch aktif |
+| `remove TUGAS` | Menghapus worktree dan branch yang sudah digabung; git menolak jika belum |
+| `log` | Menampilkan 20 tugas terakhir |
+
+`AGENT` adalah `claude`, `codex`, atau `agy`. `DETIK` adalah batas waktu, 1 sampai 3600. Saat habis, atau saat Anda menekan Ctrl-C, Aorta menghentikan agent beserta proses anaknya. Tiap tugas mulai dari commit terakhir, jadi agent tidak melihat hasil agent lain sebelum digabung.
+
+## Keamanan
+
+- Agent boleh mengubah file tanpa bertanya, tetapi hanya lewat mode bawaan CLI: `acceptEdits` di Claude Code, `workspace-write` di Codex, dan `accept-edits` dengan `--sandbox` di Antigravity. Mode yang melewati semua izin tidak dipakai.
+- Worktree memisahkan pekerjaan, tetapi bukan sandbox.
+- Penggabungan hanya terjadi setelah Anda mengetik nama tugas di terminal, dan hanya untuk commit yang ditampilkan.
+- Antrean hanya mengatur `blood` yang dipanggil agent lewat `PATH`. Compiler yang Anda jalankan sendiri, atau yang dipanggil dengan path lengkap, tidak ikut mengantre.
+
+## Lisensi
+
+[MIT](LICENSE)

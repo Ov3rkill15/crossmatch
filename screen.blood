@@ -1,0 +1,91 @@
+/// Tampilan terminal: daftar tugas, diff tugas yang dipilih, dan jalan ke persetujuan.
+namespace aorta
+
+/// Satu tugas di layar.
+pub struct Entry {
+    task: str,
+    label: str,
+    /// Baris diff yang aman dicetak; `.None` jika worktree-nya sudah tidak ada.
+    diff: Option<Vec<str>>,
+}
+
+@derive(Copy)
+enum Msg {
+    Open { index: u64 },
+    Merge,
+}
+
+struct Screen {
+    entries: Vec<Entry>,
+    selected: u64,
+    /// Pengguna meminta tugas terpilih digabung.
+    merge: bool,
+}
+
+/// Tugas yang boleh diminta untuk digabung: worktree-nya ada dan berisi perubahan.
+fn mergeable(s: Screen) -> bool {
+    if s.selected >= s.entries.len() { return false }
+    match s.entries[s.selected].diff {
+        .Some(lines) => !lines.is_empty(),
+        .None => false,
+    }
+}
+
+fn draw(s: Screen, mut v: tui.View<Msg>) {
+    v.col(tui.Box { width: .Fill, height: .Fill, padding: .xy(1, 0), gap: 1 }) { mut v =>
+        v.text("Aorta", .{ bold: true })
+        v.row(tui.Box { width: .Fill, height: .Fill, gap: 2 }) { mut v =>
+            v.scroll("tugas", tui.Scroll { width: .Percent(35), height: .Fill }) { mut v =>
+                if s.entries.is_empty() { v.text("Belum ada tugas", .{ dim: true }) }
+                for i in 0..s.entries.len() { v.button("t$i", s.entries[i].label, .Open { index: i }) }
+            }
+            v.scroll("diff", tui.Scroll { width: .Fill, height: .Fill }) { mut v =>
+                if s.selected < s.entries.len() {
+                    match s.entries[s.selected].diff {
+                        .None => v.text("Worktree sudah dihapus", .{ dim: true }),
+                        .Some(lines) => {
+                            if lines.is_empty() { v.text("Tidak ada perubahan", .{ dim: true }) }
+                            for line in lines { v.text(line) }
+                        }
+                    }
+                }
+            }
+        }
+        v.row(tui.Box { gap: 2 }) { mut v =>
+            if mergeable(s) { v.button("gabung", "Gabung...", .Merge) }
+            v.text("Tab pindah, Enter pilih, q keluar", .{ dim: true })
+        }
+    }
+}
+
+fn update(mut s: Screen, msg: Msg) -> tui.Action {
+    match msg {
+        .Open { index } => {
+            s.selected = index
+            .Redraw
+        }
+        .Merge => {
+            s.merge = mergeable(s)
+            if s.merge { .Quit } else { .None }
+        }
+    }
+}
+
+/// Menampilkan `entries` sampai pengguna keluar. Mengembalikan tugas yang ingin digabung;
+/// persetujuannya tetap diminta terpisah lewat `ask_approval`.
+pub fn show_tasks(move entries: Vec<Entry>) -> Option<str> needs { std.os.Libc, std.os.ExitCleanup, std.sys.Env, terminal.HostSys, terminal.TermWakeCtlSys } {
+    let s = Screen { entries: move entries, selected: 0, merge: false }
+    let config = tui.RunConfig { title: "Aorta" }
+    let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+    let wake = terminal.WakeChannel.open()
+    defer terminal.WakeChannel.close(move wake)
+    let inbox = std.sync.Channel.new<Msg>(1)
+    defer std.sync.Channel.release(inbox)
+    let _ = tui.run(
+        mut rt, mut s, config, wake, inbox,
+        { mut s, mut v => draw(s, mut v) },
+        { mut s, move msg => update(mut s, msg) },
+        { _, ev, _ => if tui.matches_chord(tui.chord('q', 0), ev) { .Quit } else { .None } },
+    )
+    if s.merge { .Some(s.entries[s.selected].task.clone()) } else { .None }
+}

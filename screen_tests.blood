@@ -1,0 +1,33 @@
+namespace aorta
+
+fn sample() -> Screen {
+    Screen {
+        entries: [
+            Entry { task: "satu", label: "codex satu", diff: .Some(["+halo"]) },
+            Entry { task: "dua", label: "claude dua", diff: .None },
+        ],
+        selected: 0,
+        merge: false,
+    }
+}
+
+test "layar menampilkan diff tugas yang dipilih" {
+    let s = sample()
+    let app = tui.TestApp.new<Msg>(80, 20)
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("+halo") && app.contains("claude dua") && app.contains("Gabung")
+    let _ = update(mut s, .Open { index: 1 })
+    app.draw { mut v => draw(s, mut v) }
+    assert app.contains("Worktree sudah dihapus")
+    assert !app.contains("+halo") && !app.contains("Gabung")
+}
+
+test "tugas tanpa perubahan tidak bisa diminta untuk digabung" {
+    let s = sample()
+    let _ = update(mut s, .Open { index: 1 })
+    let _ = update(mut s, .Merge)
+    assert !s.merge
+    let _ = update(mut s, .Open { index: 0 })
+    let _ = update(mut s, .Merge)
+    assert s.merge
+}
