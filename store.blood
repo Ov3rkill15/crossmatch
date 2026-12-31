@@ -14,7 +14,8 @@ pub struct Record {
 
 /// Menyiapkan tabel jika belum ada.
 pub fn prepare_store() needs { sql.Db } fails { sql.Error } {
-    sql.exec_script("CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, task TEXT NOT NULL, agent TEXT NOT NULL, prompt TEXT NOT NULL, status TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER)")?
+    sql.exec_script("CREATE TABLE IF NOT EXISTS tasks(id INTEGER PRIMARY KEY, task TEXT NOT NULL, agent TEXT NOT NULL, prompt TEXT NOT NULL, status TEXT NOT NULL, started_at INTEGER NOT NULL, ended_at INTEGER);
+CREATE TABLE IF NOT EXISTS outputs(task_id INTEGER PRIMARY KEY, text TEXT NOT NULL)")?
 }
 
 /// Mencatat `job` sebagai berjalan sejak `now` (detik Unix) dan mengembalikan id-nya.
@@ -26,6 +27,16 @@ pub fn record_start(job: Job, now: i64) -> i64 needs { sql.Db } fails { sql.Erro
 /// Mencatat `status` akhir tugas `id`.
 pub fn record_end(id: i64, status: str, now: i64) needs { sql.Db } fails { sql.Error } {
     let _ = sql"UPDATE tasks SET status = $status, ended_at = $now WHERE id = $id".exec()?
+}
+
+/// Menyimpan keluaran agent untuk tugas `id`.
+pub fn record_output(id: i64, text: str) needs { sql.Db } fails { sql.Error } {
+    let _ = sql"INSERT OR REPLACE INTO outputs(task_id, text) VALUES($id, $text)".exec()?
+}
+
+/// Keluaran agent untuk tugas `id`, atau `.None` jika tidak tersimpan.
+pub fn output_of(id: i64) -> Option<str> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT text FROM outputs WHERE task_id = $id".scalar_opt<str>()?
 }
 
 /// Paling banyak `limit` tugas, dari yang terbaru.

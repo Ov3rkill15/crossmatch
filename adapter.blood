@@ -88,9 +88,9 @@ pub fn agent_command(agent: Agent, access: Access, prompt: str, cwd: str) -> std
 priv const POLL_NS: u64 = 200_000_000
 
 /// Menjalankan `cmd` tanpa stdin dan membaca stdout-nya sampai selesai. Jika `limit_ns` habis atau
-/// `cancel` bernilai benar lebih dulu, seluruh grup prosesnya dihentikan dan stdout yang sudah
+/// `cancelled` bernilai benar lebih dulu, seluruh grup prosesnya dihentikan dan stdout yang sudah
 /// terbaca tetap dikembalikan.
-pub fn run_agent(cmd: std.sys.Command, limit_ns: u64, cancel: std.sync.Atomic<bool>) -> AgentRun needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+pub fn run_agent(cmd: std.sys.Command, limit_ns: u64, cancelled: || -> bool) -> AgentRun needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let options = std.sys.SpawnOptions.piped()
     options.stdin = .Null
     let start = std.sys.Clock.now()
@@ -103,7 +103,7 @@ pub fn run_agent(cmd: std.sys.Command, limit_ns: u64, cancel: std.sync.Atomic<bo
     let failure: Option<std.sys.IoError> = .None
     while end is .None && failure is .None {
         let now = std.sys.Clock.now()
-        if cancel.load(.Acquire) {
+        if cancelled() {
             end = .Some(.Cancelled)
         } else if now >= deadline {
             end = .Some(.TimedOut)
@@ -135,4 +135,12 @@ pub fn run_agent(cmd: std.sys.Command, limit_ns: u64, cancel: std.sync.Atomic<bo
             AgentRun { pid, end: end ?? .TimedOut, elapsed_ns: std.sys.Clock.now() - start, stdout, stderr: "" }
         }
     }
+}
+
+/// Keluaran `run` untuk ditampilkan dan disimpan. Pesan kesalahannya ikut jika agent gagal atau
+/// tidak menulis apa pun: agy keluar dengan kode 0 walau izinnya ditolak.
+pub fn agent_output(run: AgentRun) -> str {
+    let ok = run.end == .Exited { exit: .Code { code: 0 } }
+    let quiet = run.stdout.trim().is_empty()
+    printable(if quiet { run.stderr.clone() } else if ok || run.stderr.is_empty() { run.stdout.clone() } else { "${run.stdout}\n${run.stderr}" })
 }

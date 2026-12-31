@@ -1,6 +1,6 @@
 namespace aorta
 
-priv fn sh(script: str) -> std.sys.Command {
+fn sh(script: str) -> std.sys.Command {
     let cmd = std.sys.command("/bin/sh")
     std.sys.arg(mut cmd, "-c")
     std.sys.arg(mut cmd, script)
@@ -25,7 +25,7 @@ priv fn gone(pid: u64) -> bool needs { std.sys.Process, std.sys.Clock } {
 /// Menjalankan `script` tanpa pembatalan.
 priv fn run_sh(script: str, limit_ns: u64) -> AgentRun needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let cancel = std.sync.Atomic.new(false)
-    run_agent(sh(script), limit_ns, cancel)?
+    run_agent(sh(script), limit_ns, { => cancel.load(.Acquire) })?
 }
 
 test "perintah tiap agent menjaga prompt tetap satu argumen" {
@@ -88,11 +88,18 @@ test "proses yang menutup stdout tetapi tidak selesai tetap dihentikan" {
 test "program yang tidak ada gagal dengan NotFound" {
     provide { std.sys.Host } {
         let kind: Option<std.sys.IoKind> = try {
-            let _ = run_agent(std.sys.command("aorta-tidak-ada"), 1_000_000_000, std.sync.Atomic.new(false))?
+            let _ = run_agent(std.sys.command("aorta-tidak-ada"), 1_000_000_000, { => false })?
             .None
         } catch {
             std.sys.IoError { kind, .. } => .Some(kind),
         }
         assert kind == .Some(.NotFound)
     }
+}
+
+test "pesan izin yang ditolak tetap terlihat walau agent keluar dengan kode 0" {
+    let done: End = .Exited { exit: .Code { code: 0 } }
+    assert agent_output(AgentRun { pid: 1, end: done, stdout: "\n", stderr: "izin ditolak", elapsed_ns: 1 }) == "izin ditolak"
+    assert agent_output(AgentRun { pid: 1, end: done, stdout: "beres", stderr: "catatan", elapsed_ns: 1 }) == "beres"
+    assert agent_output(AgentRun { pid: 1, end: .TimedOut, stdout: "separuh", stderr: "habis", elapsed_ns: 1 }) == "separuh\nhabis"
 }

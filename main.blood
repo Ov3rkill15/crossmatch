@@ -3,7 +3,7 @@ namespace aorta
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random } {
     try {
-        provide { std.tasks.PoolTasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } { command(std.os.args())? }
+        provide { std.tasks.PoolTasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, ui.WindowHost } { command(std.os.args())? }
     } catch {
         std.sys.IoError { path, .. } => {
             std.sys.Stdio.eprintln("gagal menjalankan atau membaca: $path")
@@ -20,7 +20,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
     }
 }
 
-priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random, std.sys.Env, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } fails { std.sys.IoError, GitError, sql.Error } {
+priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random, std.sys.Env, std.tasks.Tasks, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys, ui.WindowHost } fails { std.sys.IoError, GitError, sql.Error } {
     if args.len() == 4 && args[0] == "ask" {
         let .Some(agent) = parse_agent(args[1]) else { return usage() }
         let .Some(limit) = parse_limit(args[2]) else { return usage() }
@@ -48,6 +48,7 @@ priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, st
         let .Some(task) = show_tasks(load_entries(repo)?) else { return 0 }
         return merge_task(repo, task)?
     }
+    if args.len() == 1 && args[0] == "gui" { return run_desk(repo_root()?)? }
     if args.len() == 2 && args[0] == "merge" { return merge_task(repo_root()?, args[1])? }
     if args.len() == 2 && args[0] == "remove" {
         let repo = repo_root()?
@@ -73,7 +74,8 @@ priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, st
 /// Menjalankan `jobs` bersamaan, mencatat riwayatnya, dan menampilkan diff tiap tugas. Kode
 /// keluarnya 0 hanya jika semua agent selesai tanpa kesalahan.
 priv fn run_jobs(repo: str, jobs: Vec<Job>, limit: u64) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, GitError, sql.Error } {
-    let env = compiler_env()?
+    let queue = agent_queue()?
+    if queue.bypassed { std.sys.Stdio.eprintln("peringatan: $QUEUE_BYPASSED") }
     let trees = create_worktrees(repo, jobs)?
     provide { sql.sqlite.Open(store_path(repo), sql.sqlite.OpenOptions {}) } {
         prepare_store()?
@@ -83,14 +85,17 @@ priv fn run_jobs(repo: str, jobs: Vec<Job>, limit: u64) -> u8 needs { std.sys.St
         for i in 0..jobs.len() {
             ids.push(record_start(jobs[i], started)?)
             let cmd = agent_command(jobs[i].agent, .Edit, jobs[i].prompt, trees[i].path)
-            cmd.env = env.clone()
+            cmd.env = queue.env.clone()
             cmds.push(cmd)
         }
         let worst: u8 = 0
         let results = run_all(cmds, limit)?
         for i in 0..results.len() {
             match results[i] {
-                .Ok(run) => record_end(ids[i], status_text(run.end), started + (run.elapsed_ns / 1_000_000_000).to_i64())?,
+                .Ok(run) => {
+                    record_end(ids[i], status_text(run.end), started + (run.elapsed_ns / 1_000_000_000).to_i64())?
+                    record_output(ids[i], agent_output(run))?
+                }
                 .Err(_) => record_end(ids[i], "gagal", unix_now())?,
             }
         }
@@ -148,19 +153,8 @@ priv fn merge_task(repo: str, task: str) -> u8 needs { std.sys.Stdio, std.sys.Pr
     }
 }
 
-/// Lingkungan agent dengan antrean compiler, atau `.None` (warisi apa adanya) tanpa Blood.
-priv fn compiler_env() -> Option<Vec<str>> needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    let .Some(real) = find_blood() else { return .None }
-    let .Some(dir) = queue_dir() else { return .None }
-    let env = queue_env(dir, real)?
-    if !queue_reachable(dir, env)? {
-        std.sys.Stdio.eprintln("peringatan: profil shell menaruh Blood di depan PATH, jadi antrean compiler bisa terlewati")
-    }
-    .Some(env)
-}
-
 /// Berkas riwayat milik `repo`.
-priv fn store_path(repo: str) -> str { std.path.join(repo, ".aorta/riwayat.db") }
+pub fn store_path(repo: str) -> str { std.path.join(repo, ".aorta/riwayat.db") }
 
 /// Akar repositori git yang memuat folder saat ini.
 priv fn repo_root() -> str needs { std.sys.Process } fails { std.sys.IoError, GitError } {
@@ -196,9 +190,9 @@ priv fn report(label: str, result: Result<AgentRun, std.sys.IoError>) -> u8 need
 }
 
 priv fn usage() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("pakai:\n  aorta ask AGENT DETIK PROMPT\n  aorta run DETIK AGENT TUGAS PROMPT [AGENT TUGAS PROMPT]...\n  aorta diff TUGAS\n  aorta merge TUGAS\n  aorta remove TUGAS\n  aorta log\n  aorta tui\nAGENT: claude, codex, agy")
+    std.sys.Stdio.eprintln("pakai:\n  aorta ask AGENT DETIK PROMPT\n  aorta run DETIK AGENT TUGAS PROMPT [AGENT TUGAS PROMPT]...\n  aorta diff TUGAS\n  aorta merge TUGAS\n  aorta remove TUGAS\n  aorta log\n  aorta tui\n  aorta gui\nAGENT: claude, codex, agy")
     2
 }
 
 /// Waktu sekarang dalam detik Unix.
-priv fn unix_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+pub fn unix_now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }

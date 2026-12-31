@@ -29,7 +29,7 @@ TUI open source yang menjalankan Claude Code, Codex, dan Antigravity CLI secara 
 
 Peran awal: satu agent menulis fitur, satu menulis tes, satu meninjau.
 
-Di luar MVP: desktop, mobile, browser bawaan, integrasi Slack atau Linear.
+Di luar MVP: desktop (ditambahkan kemudian atas permintaan pemilik), mobile, browser bawaan, integrasi Slack atau Linear.
 
 ## Tahapan
 
@@ -58,3 +58,4 @@ Berhenti dan tanya hanya kalau: Blood tidak bisa menjalankan proses, tes tetap g
 - 2026-12-31, uji tiga CLI asli di proyek Blood kecil. Codex menjalankan `blood test` lewat antrean dan lolos. Claude Code dan Antigravity mengubah file, tetapi izin bawaan menolak perintah `blood` mereka. Jadi antrean dengan agent asli baru terbukti untuk Codex; pengukuran RAM di atas memakai tiga proses compiler, bukan tiga agent. Menambah izin `blood check` dan `blood test` menunggu keputusan pemilik.
 - 2026-12-31, tahap 5 selesai di komputer lokal. Klon baru dengan folder home kosong lolos `check`, `lint`, 27 tes, dan `build`. `aorta tui` dicoba di terminal semu, termasuk sampai menggabungkan tugas. Alur kerja CI sudah ditulis tetapi belum pernah berjalan, karena belum ada push.
 - 2026-12-31, pemilik mengizinkan Claude Code dan Antigravity menjalankan `blood check` dan `blood test`. Izinnya hanya berlaku untuk sesi yang dijalankan Aorta. Dengan CLI asli, keduanya menjalankan kedua perintah lewat antrean dan lolos, sedangkan perintah `python3` yang ditempelkan ke `blood check` ditolak. Codex sudah terbukti sebelumnya, tetapi tidak ikut dalam uji bersama terakhir karena kreditnya habis.
+- 2026-12-31, aplikasi desktop ditambahkan atas permintaan pemilik: `aorta gui`, jendela asli dengan pustaka `ui` milik Blood, tampil di Windows lewat WSLg. Dicoba di repo contoh dengan agent asli: hasil Claude Code ditinjau lalu digabung dari jendela, Antigravity mengubah berkas, tombol berhenti dan menutup jendela menghentikan agent tanpa proses tersisa. Saat Antigravity ditolak menjalankan perintah shell, ia tetap keluar dengan kode 0; pesannya kini ditampilkan. Codex belum dicoba dari jendela karena kredit akunnya habis.

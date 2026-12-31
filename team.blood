@@ -20,7 +20,7 @@ pub fn run_all(cmds: Vec<std.sys.Command>, limit_ns: u64) -> Vec<Result<AgentRun
     let watch_error: Option<std.sys.IoError> = .None
     let results = scope {
         let work = fork {
-            std.tasks.for_n_bounded(cmds.len(), MAX_PARALLEL) { i => try run_agent(cmds[i], limit_ns, cancel) }
+            std.tasks.for_n_bounded(cmds.len(), MAX_PARALLEL) { i => try run_agent(cmds[i], limit_ns, { => cancel.load(.Acquire) }) }
         }
         while !work.is_finished() {
             try {

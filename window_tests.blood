@@ -1,0 +1,73 @@
+namespace aorta
+
+priv fn pane_with(move detail: Option<Detail>) -> Pane {
+    let s = new_pane("/repo")
+    s.board.branch = "main"
+    s.board.cards = [Card { id: 1, task: "coba", agent: "claude", status: "selesai", active: false }]
+    s.board.detail = detail
+    s
+}
+
+priv fn detail_with(move review: Option<Review>, hidden: u64) -> Detail {
+    Detail {
+        card: Card { id: 1, task: "coba", agent: "claude", status: "selesai", active: false },
+        output: "laporan",
+        diff: .Some(["+halo"]),
+        hidden,
+        review,
+    }
+}
+
+priv fn sample_review() -> Review { Review { task: "coba", commit: "abc", target: "main", diff: "+halo" } }
+
+/// Menekan tombol `key` di baris judul tugas dan mengembalikan permintaan yang terkirim.
+priv fn press(s: Pane, key: str) -> Vec<Request> {
+    let state = Probe { pane: s.clone(), sent: [] }
+    let scene = ui.Scene.open<Act>(256, 1120.0, 760.0)
+    let shell = ui.FakeShell {}
+    let _ = scene.step_with(state, mut shell, ui.OutlineText {}, draw_probe)
+    let id = ui.key("root").child("body").child("main").child("bar").child(key)
+    if scene.rect_of(id) is .None { return [] }
+    scene.input_with(mut state, .Activate { id }, draw_probe, on_probe)
+    state.sent.clone()
+}
+
+/// Jendela yang mencatat permintaannya, bukan mengirimnya.
+struct Probe { pane: Pane, sent: Vec<Request> }
+
+priv fn draw_probe(p: Probe, mut v: ui.View<Act>) { draw_pane(p.pane, mut v) }
+
+priv fn on_probe(mut p: Probe, move act: Act, move cmds: ui.Cmds<Act>) -> ui.Cmds<Act> {
+    if react(mut p.pane, move act) is .Some(r) { p.sent.push(r) }
+    move cmds
+}
+
+test "formulir menolak isian yang salah" {
+    let s = new_pane("/repo")
+    s.task = "Salah Nama"
+    s.prompt = "x"
+    assert react(mut s, .Submit) is .None && !s.error.is_empty()
+    s.task = "coba"
+    s.prompt = " "
+    assert react(mut s, .Submit) is .None
+    s.prompt = "kerjakan"
+    s.minutes = "61"
+    assert react(mut s, .Submit) is .None
+    s.minutes = "5"
+    s.agent = 2
+    assert react(mut s, .Submit) == .Some(.Start { job: Job { agent: .Antigravity, task: "coba", prompt: "kerjakan" }, limit_ns: 300_000_000_000 })
+    assert s.task.is_empty() && s.error.is_empty()
+}
+
+test "tombol gabung baru ada setelah peninjauan" {
+    let plain = pane_with(.Some(detail_with(.None, 0)))
+    assert press(plain, "merge").is_empty()
+    assert press(plain, "prepare") == [.Prepare { task: "coba" }]
+    let ready = pane_with(.Some(detail_with(.Some(sample_review()), 0)))
+    assert press(ready, "merge") == [.Merge { commit: "abc" }]
+}
+
+test "diff yang terpotong tidak bisa disetujui di jendela" {
+    let cut = pane_with(.Some(detail_with(.Some(sample_review()), 5)))
+    assert press(cut, "merge").is_empty()
+}

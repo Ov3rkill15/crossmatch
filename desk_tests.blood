@@ -1,0 +1,104 @@
+namespace aorta
+
+/// Menunggu paling lama 10 detik sampai `Board` memenuhi `done`.
+priv fn wait_board(desk: Desk, done: |Board| -> bool) -> Board needs { std.sys.Clock } {
+    for _ in 0..500 {
+        let b = desk.board.with { b => b.clone() }
+        if done(b) { return b }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    desk.board.with { b => b.clone() }
+}
+
+/// Menyiapkan worktree `task` yang seolah sudah selesai dikerjakan agent.
+priv fn finished(repo: str, task: str, text: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, GitError, sql.Error } {
+    let tree = create_worktree(repo, task)?
+    std.sys.write_text(std.path.join(tree.path, "a.txt"), text)?
+    provide { sql.sqlite.Open(store_path(repo), sql.sqlite.OpenOptions {}) } {
+        prepare_store()?
+        let id = record_start(Job { agent: .Claude, task: task.clone(), prompt: "x" }, 1)?
+        record_output(id, "laporan")?
+        record_end(id, "selesai", 2)?
+    }
+}
+
+test "jendela hanya menggabungkan commit yang ditampilkan" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let repo = tmp.path()
+        test_repo(repo)?
+        finished(repo, "tugas", "dua\n")?
+        let seen: Vec<Board> = []
+        let untouched = ""
+        let desk = new_desk(repo)
+        scope {
+            let clerk = fork { serve_desk(desk, repo, AgentQueue { env: .None, bypassed: false }) }
+            ask(desk, .Open { task: "tugas" })
+            let opened = wait_board(desk, { b => b.detail is .Some(_) })
+            // Belum ditinjau, jadi belum bisa digabung.
+            ask(desk, .Merge { commit: "apa saja" })
+            let refused = wait_board(desk, { b => b.notice.contains("tinjau") })
+            ask(desk, .Prepare { task: "tugas" })
+            let ready = wait_board(desk, { b => match b.detail { .Some(d) => d.review is .Some(_), .None => false } })
+            ask(desk, .Merge { commit: "salah" })
+            let wrong = wait_board(desk, { b => b.notice.contains("bukan yang ditampilkan") })
+            let before = std.sys.Fs.read_text(std.path.join(repo, "a.txt")) ?? ""
+            ask(desk, .Prepare { task: "tugas" })
+            let again = wait_board(desk, { b => match b.detail { .Some(d) => d.review is .Some(_), .None => false } })
+            if again.detail is .Some(d) {
+                if d.review is .Some(r) { ask(desk, .Merge { commit: r.commit.clone() }) }
+            }
+            let merged = wait_board(desk, { b => b.notice.contains("digabung ke") })
+            std.sync.Channel.close(desk.inbox)
+            clerk.join()
+            seen = [opened, refused, ready, wrong, merged]
+            untouched = before
+        }
+        release_desk(move desk)
+        assert seen[0].detail is .Some(_)
+        assert seen[1].notice.contains("tinjau")
+        assert seen[2].detail is .Some(_)
+        assert seen[3].notice.contains("bukan yang ditampilkan")
+        assert untouched == "satu\n"
+        assert seen[4].notice.contains("digabung ke")
+        assert std.sys.Fs.read_text(std.path.join(repo, "a.txt"))? == "dua\n"
+    }
+}
+
+test "menutup jendela menghentikan agent dan mencatatnya" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let repo = tmp.path()
+        test_repo(repo)?
+        let id: i64 = 0
+        provide { sql.sqlite.Open(store_path(repo), sql.sqlite.OpenOptions {}) } {
+            std.sys.Fs.make_dir_all(std.path.join(repo, ".aorta"))?
+            prepare_store()?
+            id = record_start(Job { agent: .Claude, task: "lama", prompt: "x" }, unix_now())?
+        }
+        let start = std.sys.Clock.now()
+        let began = new_pane(repo).board
+        let desk = new_desk(repo)
+        scope {
+            let clerk = fork { serve_desk(desk, repo, AgentQueue { env: .None, bypassed: false }) }
+            scope {
+                let worker = fork { work(desk) }
+                let _ = desk.works.try_send(Work { id, cmd: sh("sleep 30"), limit_ns: 60_000_000_000 })
+                began = wait_board(desk, { b => b.cards.len() == 1 && b.cards[0].active })
+                desk.closing.store(true, .Release)
+                std.sync.Channel.close(desk.works)
+                worker.join()
+            }
+            std.sync.Channel.close(desk.inbox)
+            clerk.join()
+        }
+        release_desk(move desk)
+        assert began.cards.len() == 1 && began.cards[0].active
+        assert std.sys.Clock.now() - start < 10_000_000_000
+        provide { sql.sqlite.Open(store_path(repo), sql.sqlite.OpenOptions {}) } {
+            assert recent_tasks(1)?[0].status == "dibatalkan"
+        }
+    }
+}

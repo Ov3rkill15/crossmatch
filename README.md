@@ -24,6 +24,24 @@ blood build
 install -Dm755 aorta ~/.local/bin/aorta
 ```
 
+### Aplikasi desktop
+
+`aorta gui` membuka jendela sendiri, bukan halaman browser. Di Windows, jendelanya tampil lewat WSLg bawaan WSL2. Perintah lain tetap jalan tanpa langkah ini. Untuk jendelanya, pasang Clang 19, pustaka tampilan, dan [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29, lalu bangun ulang:
+
+```sh
+sudo apt install unzip clang-19 lld-19 libwayland-dev wayland-protocols libxcb1-dev libxcb-randr0-dev \
+  libxkbcommon-dev libxkbcommon-x11-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libvulkan-dev \
+  libdbus-1-dev mesa-vulkan-drivers
+curl -fsSLO https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/wgpu-linux-x86_64-release.zip
+echo "95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  wgpu-linux-x86_64-release.zip" | sha256sum -c
+sudo unzip wgpu-linux-x86_64-release.zip 'include/*' 'lib/*.so' -d /usr/local
+sudo ldconfig
+BLOOD_CC=clang-19 blood build
+install -Dm755 aorta ~/.local/bin/aorta
+```
+
+### CLI agent
+
 Pasang dan login ke CLI yang ingin dipakai (`claude`, `codex`, `agy`). Aorta hanya memanggil perintahnya, dan tidak membaca atau menyimpan token.
 
 ## Memakai
@@ -31,6 +49,7 @@ Pasang dan login ke CLI yang ingin dipakai (`claude`, `codex`, `agy`). Aorta han
 Jalankan di dalam repo git yang sudah punya minimal satu commit:
 
 ```sh
+aorta gui
 aorta run 600 codex login "Tambahkan fitur login" claude tes-login "Tulis tes untuk login"
 aorta tui
 aorta merge login
@@ -40,6 +59,7 @@ aorta merge login
 |---|---|
 | `ask AGENT DETIK PROMPT` | Bertanya ke satu agent dalam mode baca |
 | `run DETIK AGENT TUGAS PROMPT ...` | Menjalankan satu tugas atau lebih, paling banyak tiga sekaligus |
+| `gui` | Membuka jendela: memberi tugas, melihat status, laporan, dan perubahannya, menghentikan agent, lalu meninjau dan menggabungkan. Menutup jendela menghentikan agent yang dijalankan dari sana |
 | `tui` | Melihat tugas dan diff-nya, lalu memilih yang akan digabung |
 | `diff TUGAS` | Menampilkan perubahan sebuah tugas |
 | `merge TUGAS` | Menampilkan perubahan, meminta persetujuan, lalu menggabungkannya ke branch aktif |
@@ -52,7 +72,7 @@ aorta merge login
 
 - Agent boleh mengubah file tanpa bertanya, tetapi hanya lewat mode bawaan CLI: `acceptEdits` di Claude Code, `workspace-write` di Codex, dan `accept-edits` dengan `--sandbox` di Antigravity. Mode yang melewati semua izin tidak dipakai.
 - Worktree memisahkan pekerjaan, tetapi bukan sandbox.
-- Penggabungan hanya terjadi setelah Anda mengetik nama tugas di terminal, dan hanya untuk commit yang ditampilkan.
+- Penggabungan hanya terjadi setelah Anda mengetik nama tugas di terminal, atau menekan tombol setuju di jendela setelah meninjau, dan hanya untuk commit yang ditampilkan. Perubahan di atas 2.000 baris tidak bisa disetujui di jendela, karena tidak ditampilkan utuh.
 - Agent yang mengerjakan tugas boleh menjalankan `blood check` dan `blood test` tanpa bertanya. `blood test` menjalankan kode yang ditulis agent, dan Claude Code tidak dijalankan dalam sandbox, jadi pakai Aorta hanya di repo yang Anda percayai. Perintah lain tetap mengikuti izin bawaan CLI.
 - Antrean hanya mengatur `blood` yang dipanggil agent lewat `PATH`. Compiler yang Anda jalankan sendiri, atau yang dipanggil dengan path lengkap, tidak ikut mengantre.
 

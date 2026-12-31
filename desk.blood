@@ -1,0 +1,308 @@
+/// Pekerjaan di balik jendela: satu juru tulis memegang git dan riwayat, dan sampai `MAX_PARALLEL`
+/// pekerja menjalankan agent. Jendela hanya mengirim `Request` dan membaca `Board`, jadi tidak
+/// pernah menunggu git.
+namespace aorta
+
+/// Baris diff paling banyak di jendela. Yang lebih panjang hanya bisa disetujui lewat terminal,
+/// supaya tidak ada perubahan yang digabung tanpa terlihat.
+pub const MAX_DIFF_LINES: u64 = 2000
+
+/// Permintaan pengguna dari jendela.
+@derive(Eq)
+pub enum Request {
+    Start { job: Job, limit_ns: u64 },
+    Open { task: str },
+    /// Menyiapkan isi yang akan digabung untuk ditinjau.
+    Prepare { task: str },
+    /// Menyetujui penggabungan commit yang sedang ditampilkan.
+    Merge { commit: str },
+    Stop { id: i64 },
+    Remove { task: str },
+}
+
+/// Satu tugas di daftar.
+@derive(Eq)
+pub struct Card {
+    id: i64,
+    task: str,
+    agent: str,
+    status: str,
+    /// Dijalankan oleh jendela ini dan belum selesai.
+    active: bool,
+}
+
+/// Tugas yang sedang dibuka.
+@derive(Eq)
+pub struct Detail {
+    card: Card,
+    output: str,
+    /// `.None` jika worktree-nya sudah dihapus atau agent-nya masih bekerja.
+    diff: Option<Vec<str>>,
+    /// Baris yang tidak ditampilkan.
+    hidden: u64,
+    /// Terisi setelah pengguna meminta peninjauan.
+    review: Option<Review>,
+}
+
+/// Yang ditampilkan jendela. `rev` naik setiap kali isinya diperbarui.
+@derive(Eq)
+pub struct Board {
+    rev: u64,
+    repo: str,
+    branch: str,
+    cards: Vec<Card>,
+    detail: Option<Detail>,
+    notice: str,
+}
+
+/// Agent yang akan dijalankan pekerja.
+struct Work { id: i64, cmd: std.sys.Command, limit_ns: u64 }
+
+/// Kabar untuk juru tulis.
+enum Event {
+    Ask { request: Request },
+    Began { id: i64 },
+    Ended { id: i64, status: str, output: str },
+}
+
+/// Bagian yang dipakai bersama oleh jendela, juru tulis, dan pekerja.
+pub struct Desk {
+    inbox: std.sync.Channel<Event>,
+    works: std.sync.Channel<Work>,
+    board: std.sync.Mutex<Board>,
+    /// Tugas yang diminta berhenti.
+    stopped: std.sync.Mutex<Vec<i64>>,
+    /// Jendela ditutup; semua agent dihentikan.
+    closing: std.sync.Atomic<bool>,
+}
+
+/// Meja kosong untuk `repo`.
+pub fn new_desk(repo: str) -> Desk {
+    Desk {
+        inbox: std.sync.Channel.new<Event>(0),
+        works: std.sync.Channel.new<Work>(0),
+        board: std.sync.Mutex.new(Board { rev: 0, repo: repo.clone(), branch: "", cards: [], detail: .None, notice: "" }),
+        stopped: std.sync.Mutex.new<Vec<i64>>([]),
+        closing: std.sync.Atomic.new(false),
+    }
+}
+
+/// Melepas `desk` setelah juru tulis dan semua pekerja selesai.
+pub fn release_desk(move desk: Desk) {
+    let Desk { inbox, works, board, stopped, closing: _ } = move desk
+    std.sync.Channel.release(move inbox)
+    std.sync.Channel.release(move works)
+    let _ = std.sync.Mutex.into_inner(move board)
+    let _ = std.sync.Mutex.into_inner(move stopped)
+}
+
+/// Mengirim `request` ke juru tulis.
+pub fn ask(desk: Desk, move request: Request) {
+    let _ = desk.inbox.try_send(.Ask { request: move request })
+}
+
+/// Menjalankan agent satu per satu sampai `works` ditutup.
+pub fn work(desk: Desk) needs { std.sys.Process, std.sys.Clock } {
+    loop {
+        let job = desk.works.recv() catch { std.sync.ChannelClosed {} => return }
+        let id = job.id
+        if is_stopped(desk, id) {
+            let _ = desk.inbox.try_send(.Ended { id, status: status_text(.Cancelled), output: "" })
+            continue
+        }
+        let _ = desk.inbox.try_send(.Began { id })
+        let (status, output) = try {
+            let run = run_agent(job.cmd, job.limit_ns, { => is_stopped(desk, id) })?
+            (status_text(run.end), agent_output(run))
+        } catch {
+            e => ("gagal", "gagal dijalankan: ${e.path}"),
+        }
+        let _ = desk.inbox.try_send(.Ended { id, status, output })
+    }
+}
+
+/// Apakah tugas `id` harus berhenti.
+priv fn is_stopped(desk: Desk, id: i64) -> bool {
+    desk.closing.load(.Acquire) || desk.stopped.with { ids => ids.contains(id) }
+}
+
+/// Keadaan juru tulis.
+struct Clerk {
+    repo: str,
+    queue: AgentQueue,
+    /// Tugas milik jendela ini yang belum selesai, dan apakah agent-nya sudah mulai.
+    active: Map<i64, bool>,
+    opened: Option<str>,
+    review: Option<Review>,
+    notice: str,
+}
+
+/// Melayani `inbox` sampai ditutup dan kosong. Kalau riwayatnya tidak bisa dibuka, alasannya
+/// ditampilkan di jendela.
+pub fn serve_desk(desk: Desk, repo: str, queue: AgentQueue) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    try { clerk_loop(desk, repo, queue)? } catch {
+        GitError { message } => tell(desk, "Aorta berhenti melayani jendela: ${printable(message)}"),
+        std.sys.IoError { path, .. } => tell(desk, "Aorta berhenti melayani jendela: gagal membaca $path"),
+        e => tell(desk, "Aorta berhenti melayani jendela: ${std.text.show(e)}"),
+    }
+}
+
+priv fn clerk_loop(desk: Desk, repo: str, queue: AgentQueue) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { std.sys.IoError, GitError, sql.Error } {
+    std.sys.Fs.make_dir_all(std.path.join(repo, ".aorta"))?
+    std.sys.write_text(std.path.join(repo, ".aorta/.gitignore"), "*\n")?
+    provide { sql.sqlite.Open(store_path(repo), sql.sqlite.OpenOptions {}) } {
+        prepare_store()?
+        let notice = if queue.bypassed { "Peringatan: $QUEUE_BYPASSED" } else { "" }
+        let c = Clerk { repo: repo.clone(), queue: queue.clone(), active: Map.new(), opened: .None, review: .None, notice }
+        refresh(desk, c)?
+        loop {
+            let event = desk.inbox.recv() catch { std.sync.ChannelClosed {} => return }
+            try { handle(desk, mut c, move event)? } catch {
+                GitError { message } => c.notice = printable(message),
+                std.sys.IoError { path, .. } => c.notice = "Gagal membaca atau menjalankan: $path",
+                e => c.notice = "Riwayat: ${std.text.show(e)}",
+            }
+            try { refresh(desk, c)? } catch {
+                GitError { message } => tell(desk, printable(message)),
+                std.sys.IoError { path, .. } => tell(desk, "Gagal membaca: $path"),
+                e => tell(desk, "Riwayat: ${std.text.show(e)}"),
+            }
+        }
+    }
+}
+
+/// Menampilkan `notice` tanpa mengubah isi lain.
+priv fn tell(desk: Desk, notice: str) {
+    desk.board.with { mut b =>
+        b.notice = notice.clone()
+        b.rev += 1
+    }
+}
+
+priv fn handle(desk: Desk, mut c: Clerk, move event: Event) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
+    match move event {
+        .Began { id } => { let _ = c.active.insert(id, true) }
+        .Ended { id, status, output } => {
+            let _ = c.active.remove(id)
+            desk.stopped.with { mut ids => ids.retain({ x => x != id }) }
+            record_end(id, status, unix_now())?
+            record_output(id, output)?
+        }
+        .Ask { request } => {
+            c.notice = ""
+            answer(desk, mut c, move request)?
+        }
+    }
+}
+
+priv fn answer(desk: Desk, mut c: Clerk, move request: Request) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
+    match move request {
+        .Start { job, limit_ns } => {
+            let tree = create_worktree(c.repo, job.task)?
+            let id = record_start(job, unix_now())?
+            let cmd = agent_command(job.agent, .Edit, job.prompt, tree.path)
+            cmd.env = c.queue.env.clone()
+            let _ = c.active.insert(id, false)
+            c.opened = .Some(job.task.clone())
+            c.review = .None
+            let _ = desk.works.try_send(Work { id, cmd, limit_ns })
+        }
+        .Open { task } => {
+            c.opened = .Some(task)
+            c.review = .None
+        }
+        .Prepare { task } => {
+            c.review = .None
+            idle(c, task)?
+            c.review = review_task(c.repo, task)?
+            if c.review is .None { c.notice = "Tidak ada perubahan untuk digabung" }
+        }
+        .Merge { commit } => {
+            let .Some(review) = c.review.clone() else { fail GitError { message: "tinjau perubahannya dulu" } }
+            c.review = .None
+            if review.commit != commit || review.diff.lines().len() > MAX_DIFF_LINES {
+                fail GitError { message: "yang disetujui bukan yang ditampilkan; tinjau lagi" }
+            }
+            idle(c, review.task)?
+            match merge_approved(c.repo, approve_review(c.repo, review)?)? {
+                .Done => c.notice = "Tugas ${review.task} digabung ke ${review.target}",
+                .Conflict { files } => c.notice = printable("Bentrok, tidak digabung: ${std.text.join(files, ", ")}"),
+            }
+        }
+        .Stop { id } => {
+            if c.active.contains(id) { desk.stopped.with { mut ids => ids.push(id) } }
+        }
+        .Remove { task } => {
+            idle(c, task)?
+            c.review = .None
+            discard_worktree(c.repo, open_worktree(c.repo, task)?)?
+            c.notice = "Folder kerja $task dihapus"
+        }
+    }
+}
+
+/// Gagal jika agent untuk `task` masih berjalan, di jendela ini atau di Aorta lain.
+priv fn idle(c: Clerk, task: str) needs { sql.Db } fails { sql.Error, GitError } {
+    for r in recent_tasks(HISTORY)? {
+        if r.task == task {
+            if c.active.contains(r.id) || r.ended_at is .None {
+                fail GitError { message: "agent untuk $task masih berjalan" }
+            }
+            return
+        }
+    }
+}
+
+/// Tugas terakhir yang dibaca dari riwayat.
+priv const HISTORY: i64 = 100
+
+/// Menyusun ulang `Board` dari riwayat dan worktree.
+priv fn refresh(desk: Desk, c: Clerk) needs { std.sys.Process, std.sys.Fs, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
+    let cards: Vec<Card> = []
+    let seen: Set<str> = Set.new()
+    for r in recent_tasks(HISTORY)? {
+        if !seen.insert(r.task.clone()) { continue }
+        let status = if !(c.active.get(r.id) ?? true) { "menunggu" } else { r.status.clone() }
+        cards.push(Card { id: r.id, task: r.task.clone(), agent: r.agent.clone(), status, active: c.active.contains(r.id) })
+    }
+    let detail: Option<Detail> = .None
+    if c.opened is .Some(task) {
+        for card in cards {
+            if card.task == task { detail = .Some(describe(c, card)?) }
+        }
+    }
+    let branch = current_branch(c.repo)?
+    desk.board.with { mut b =>
+        b.rev += 1
+        b.branch = branch
+        b.cards = cards
+        b.detail = detail
+        b.notice = c.notice.clone()
+    }
+}
+
+priv fn describe(c: Clerk, card: Card) -> Detail needs { std.sys.Process, std.sys.Fs, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
+    let output = output_of(card.id)? ?? ""
+    let review = c.review.clone()
+    let text: Option<str> = match review {
+        .Some(r) => .Some(r.diff.clone()),
+        .None => if card.status == "berjalan" || card.active || !std.sys.Fs.exists(worktree_path(c.repo, card.task))? {
+            .None
+        } else {
+            .Some(printable(worktree_diff(open_worktree(c.repo, card.task)?)?))
+        },
+    }
+    let hidden: u64 = 0
+    let diff: Option<Vec<str>> = match text {
+        .None => .None,
+        .Some(t) => {
+            let lines = t.lines()
+            if lines.len() > MAX_DIFF_LINES {
+                hidden = lines.len() - MAX_DIFF_LINES
+                lines.truncate(MAX_DIFF_LINES)
+            }
+            .Some(lines)
+        }
+    }
+    Detail { card: card.clone(), output, diff, hidden, review }
+}

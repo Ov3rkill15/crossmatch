@@ -1,8 +1,8 @@
 /// Menggabungkan hasil tugas ke branch yang aktif di repo utama, hanya dengan persetujuan pengguna.
 namespace aorta
 
-/// Izin pengguna untuk menggabungkan persis satu commit. Hanya `ask_approval` yang membuatnya, dan
-/// `merge_approved` tidak bisa dipanggil tanpanya.
+/// Izin pengguna untuk menggabungkan persis satu commit. Hanya `ask_approval` (terminal) dan
+/// `approve_review` (jendela) yang membuatnya, dan `merge_approved` tidak bisa dipanggil tanpanya.
 pub struct Approval {
     priv commit: str,
     priv task: str,
@@ -35,7 +35,7 @@ pub fn ask_approval(repo: str, tree: Worktree, task: str, commit: str) -> Option
         std.sys.Stdio.eprintln("persetujuan hanya bisa diberikan lewat terminal")
         return .None
     }
-    let target = git(repo, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim()
+    let target = current_branch(repo)?
     std.sys.Stdio.write_out("\nKetik $task untuk menggabungkan perubahan di atas ke $target: ")?
     let input = std.bytes.Bytes.new()
     while !std.text.from_utf8_lossy(input.view_of()).contains("\n") {
@@ -43,6 +43,38 @@ pub fn ask_approval(repo: str, tree: Worktree, task: str, commit: str) -> Option
     }
     if std.text.from_utf8_lossy(input.view_of()).trim() != task { return .None }
     .Some(Approval { commit: commit.clone(), task: task.clone() })
+}
+
+/// Isi yang ditampilkan jendela sebelum pengguna menyetujui.
+@derive(Eq)
+pub struct Review {
+    task: str,
+    commit: str,
+    /// Branch tujuan saat isinya ditampilkan.
+    target: str,
+    diff: str,
+}
+
+/// Meng-commit sisa perubahan `task` dan menyiapkan persis yang akan digabung; `.None` jika tidak
+/// ada perubahan.
+pub fn review_task(repo: str, task: str) -> Option<Review> needs { std.sys.Process } fails { std.sys.IoError, GitError } {
+    let tree = open_worktree(repo, task)?
+    let commit = commit_task(tree, task)?
+    if commit == tree.base { return .None }
+    let diff = git(repo, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "${tree.base}..$commit"])?
+    .Some(Review { task: task.clone(), commit, target: current_branch(repo)?, diff: printable(diff) })
+}
+
+/// Izin setelah pengguna menekan tombol gabung pada `review`. Gagal jika branch aktif sudah
+/// berganti sejak isinya ditampilkan.
+pub fn approve_review(repo: str, review: Review) -> Approval needs { std.sys.Process } fails { std.sys.IoError, GitError } {
+    if current_branch(repo)? != review.target { fail GitError { message: "branch aktif sudah berganti; tinjau lagi" } }
+    Approval { commit: review.commit.clone(), task: review.task.clone() }
+}
+
+/// Branch yang aktif di folder utama.
+pub fn current_branch(repo: str) -> str needs { std.sys.Process } fails { std.sys.IoError, GitError } {
+    git(repo, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim()
 }
 
 /// Menggabungkan commit yang disetujui. Jika bentrok, penggabungan dibatalkan dan repo kembali

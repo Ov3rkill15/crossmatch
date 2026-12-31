@@ -1,0 +1,256 @@
+/// Jendela Aorta: memberi tugas, melihat status dan perubahannya, dan menyetujui penggabungan.
+namespace aorta
+
+priv const AGENTS: [str; 3] = ["claude", "codex", "agy"]
+
+/// Yang terjadi di jendela.
+@derive(Eq)
+pub enum Act {
+    PickAgent { index: u64 },
+    Task { text: str },
+    Prompt { text: str },
+    Minutes { text: str },
+    Submit,
+    Send { request: Request },
+}
+
+/// Isi formulir dan salinan `Board` terakhir.
+pub struct Pane {
+    agent: u64,
+    task: str,
+    prompt: str,
+    minutes: str,
+    error: str,
+    board: Board,
+}
+
+/// Jendela kosong untuk `repo`.
+pub fn new_pane(repo: str) -> Pane {
+    Pane {
+        agent: 0,
+        task: "",
+        prompt: "",
+        minutes: "10",
+        error: "",
+        board: Board { rev: 0, repo: repo.clone(), branch: "", cards: [], detail: .None, notice: "" },
+    }
+}
+
+/// Mengubah `s` dan mengembalikan permintaan untuk juru tulis, jika ada.
+pub fn react(mut s: Pane, move act: Act) -> Option<Request> {
+    match move act {
+        .PickAgent { index } => { s.agent = index; .None }
+        .Task { text } => { s.task = text; .None }
+        .Prompt { text } => { s.prompt = text; .None }
+        .Minutes { text } => { s.minutes = text; .None }
+        .Send { request } => .Some(request),
+        .Submit => submit(mut s),
+    }
+}
+
+priv fn submit(mut s: Pane) -> Option<Request> {
+    let task = s.task.trim()
+    let prompt = s.prompt.trim()
+    let minutes = std.num.parse_u64(s.minutes.trim()) ?? 0
+    s.error = if !valid_task(task) {
+        "Nama tugas: huruf kecil, angka, atau -, paling panjang 40"
+    } else if prompt.is_empty() {
+        "Tulis perintah untuk agent"
+    } else if minutes == 0 || minutes > 60 {
+        "Batas waktu 1 sampai 60 menit"
+    } else {
+        ""
+    }
+    if !s.error.is_empty() { return .None }
+    let .Some(agent) = parse_agent(AGENTS[s.agent]) else { return .None }
+    s.task = ""
+    s.prompt = ""
+    .Some(.Start { job: Job { agent, task, prompt }, limit_ns: minutes * 60_000_000_000 })
+}
+
+pub fn draw_pane(s: Pane, mut v: ui.View<Act>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(20.0) })
+    let title = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    v.col("root", ui.Box { h: .Fill, gap: 16.0, style: root }) { mut v =>
+        v.row("head", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+            v.text("title", "Aorta", title)
+            v.text("repo", "${s.board.repo}  (${s.board.branch})", muted)
+        }
+        v.row("body", ui.Box { h: .Fill, gap: 20.0 }) { mut v =>
+            v.col("side", ui.Box { w: .Fixed { pt: 340.0 }, h: .Fill, gap: 16.0 }) { mut v =>
+                draw_form(s, mut v)
+                draw_cards(s, mut v)
+            }
+            v.col("main", ui.Box { h: .Fill, gap: 12.0 }) { mut v => draw_detail(s, mut v) }
+        }
+        v.text("foot", if s.board.notice.is_empty() { "Menutup jendela menghentikan agent yang dijalankan dari sini." } else { s.board.notice.clone() }, muted)
+    }
+}
+
+priv fn draw_form(s: Pane, mut v: ui.View<Act>) {
+    let t = ui.Theme.dark()
+    let card = v.style(ui.Style { bg: .Some(t.surface), border_w: 1.0, border: .Some(t.border), radius: 10.0, pad: ui.Insets.all(14.0) })
+    let field = v.style(ui.Style { bg: .Some(t.bg), border_w: 1.0, border: .Some(t.border), radius: 6.0, pad: ui.Insets.xy(10.0, 6.0) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let warn = v.style(ui.Style { color: .Some(REMOVED) })
+    v.col("form", ui.Box { style: card, gap: 8.0 }) { mut v =>
+        ui.kit.segments(mut v, "agent", ["Claude", "Codex", "Antigravity"], s.agent, 310.0, .Dark) { i => .PickAgent { index: i } }
+        v.text("l1", "Nama tugas", muted)
+        v.field("task", "contoh: perbaiki-login", s.task, ui.FieldSpec { style: field }) { move x => .Task { text: x } }
+        v.text("l2", "Perintah untuk agent", muted)
+        v.field("prompt", "contoh: rapikan README", s.prompt, ui.FieldSpec { style: field }) { move x => .Prompt { text: x } }
+        v.text("l3", "Batas waktu (menit)", muted)
+        v.field("minutes", "Batas waktu dalam menit", s.minutes, ui.FieldSpec { style: field }) { move x => .Minutes { text: x } }
+        if !s.error.is_empty() { v.text_box("error", s.error, .Fill, .Hug, warn) }
+        ui.kit.button(mut v, "start", "Jalankan", ui.kit.ButtonStyle { kind: .Primary, fill: true }, .Dark, .Submit)
+    }
+}
+
+priv fn draw_cards(s: Pane, mut v: ui.View<Act>) {
+    let t = ui.Theme.dark()
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    v.scroll("cards", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
+        if s.board.cards.is_empty() { v.text("none", "Belum ada tugas", muted) }
+        for i in 0..s.board.cards.len() {
+            let card = s.board.cards[i]
+            let open = match s.board.detail { .Some(d) => d.card.task == card.task, .None => false }
+            let row = v.style(ui.Style {
+                bg: .Some(if open { ui.Color.over_srgb(t.surface, t.text, 0.10) } else { t.surface })
+                hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.06))
+                radius: 8.0
+                pad: ui.Insets.xy(12.0, 9.0)
+            })
+            v.row(card.task, ui.Box { style: row, gap: 8.0, align: .Center }) { mut v =>
+                v.on_click(.Send { request: .Open { task: card.task.clone() } })
+                v.text("name", card.task, ui.StyleId.none())
+                v.text("agent", card.agent, muted)
+                v.space()
+                ui.kit.badge(mut v, "status", card.status, tone_of(card.status), .Dark)
+            }
+        }
+    }
+}
+
+priv fn tone_of(status: str) -> ui.kit.BadgeTone {
+    match status {
+        "selesai" => .Ok,
+        "berjalan" | "menunggu" => .Link,
+        "gagal" => .Danger,
+        _ => .Warn,
+    }
+}
+
+priv fn draw_detail(s: Pane, mut v: ui.View<Act>) {
+    let t = ui.Theme.dark()
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    let .Some(d) = s.board.detail else {
+        v.text("empty", "Pilih tugas di kiri, atau jalankan yang baru.", muted)
+        return
+    }
+    let name = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD) })
+    let box = v.style(ui.Style { bg: .Some(t.surface), radius: 8.0, pad: ui.Insets.all(12.0) })
+    let changed = match d.diff { .Some(lines) => !lines.is_empty(), .None => false }
+    v.row("bar", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+        v.text("name", d.card.task, name)
+        ui.kit.badge(mut v, "status", d.card.status, tone_of(d.card.status), .Dark)
+        // Di kiri, bukan di tempat tombol tinjau, supaya klik ganda tidak menyetujui tanpa membaca.
+        if d.review is .Some(r) {
+            if d.hidden == 0 {
+                ui.kit.button(mut v, "merge", "Setujui dan gabungkan ke ${r.target}", ui.kit.ButtonStyle { kind: .Primary }, .Dark, .Send { request: .Merge { commit: r.commit.clone() } })
+            }
+        }
+        v.space()
+        if d.card.active {
+            ui.kit.button(mut v, "stop", "Hentikan", ui.kit.ButtonStyle { kind: .Danger }, .Dark, .Send { request: .Stop { id: d.card.id } })
+        } else if d.review is .Some(_) {
+            ui.kit.button(mut v, "back", "Batal", ui.kit.ButtonStyle {}, .Dark, .Send { request: .Open { task: d.card.task.clone() } })
+        } else if changed {
+            ui.kit.button(mut v, "prepare", "Tinjau untuk digabung", ui.kit.ButtonStyle { kind: .Primary }, .Dark, .Send { request: .Prepare { task: d.card.task.clone() } })
+        } else if d.diff is .Some(_) {
+            ui.kit.button(mut v, "remove", "Hapus folder kerja", ui.kit.ButtonStyle {}, .Dark, .Send { request: .Remove { task: d.card.task.clone() } })
+        }
+    }
+    if d.hidden > 0 {
+        v.text_box("long", "${d.hidden} baris lagi tidak ditampilkan. Setujui perubahan sepanjang ini lewat terminal: aorta merge ${d.card.task}", .Fill, .Hug, muted)
+    }
+    v.scroll("text", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+        if d.review is .None && !d.output.trim().is_empty() {
+            v.text("l1", "Laporan agent", muted)
+            v.text_box("output", d.output, .Fill, .Hug, box)
+        }
+        match d.diff {
+            .None => v.text("wait", if d.card.active || d.card.status == "berjalan" { "Agent masih bekerja. Perubahannya muncul setelah selesai." } else { "Folder kerjanya sudah dihapus." }, muted),
+            .Some(lines) => {
+                v.text("l2", if lines.is_empty() { "Tidak ada perubahan yang belum digabung" } else { "Perubahan" }, muted)
+                if !lines.is_empty() {
+                    v.col("diff", ui.Box { style: box }) { mut v =>
+                        for i in 0..lines.len() { draw_line(i, lines[i], mut v) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Warna baris yang ditambah dan dihapus.
+priv const ADDED: ui.Color = ui.Color.from_rgb(0x7ee787, 1.0)
+priv const REMOVED: ui.Color = ui.Color.from_rgb(0xff7b72, 1.0)
+
+priv fn draw_line(i: u64, line: str, mut v: ui.View<Act>) {
+    let t = ui.Theme.dark()
+    let color = if line.starts_with("+") { ADDED } else if line.starts_with("-") { REMOVED } else if line.starts_with("@@") || line.starts_with("diff ") { t.text } else { t.muted }
+    let style = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MONO), color: .Some(color) })
+    v.text_box("$i", if line.is_empty() { " " } else { line }, .Fill, .Hug, style)
+}
+
+/// Membuka jendela untuk `repo` sampai ditutup. 2 berarti jendelanya tidak bisa dibuka.
+pub fn run_desk(repo: str) -> u8 needs { ui.WindowHost, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
+    // Lingkungan hanya bisa dibaca di sini, bukan di pekerja.
+    let queue = agent_queue()?
+    let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
+    let desk = new_desk(repo)
+    let code: u8 = 0
+    scope {
+        let clerk = fork { serve_desk(desk, repo, queue) }
+        let team = fork { std.tasks.for_n_unordered(MAX_PARALLEL, MAX_PARALLEL) { _ => work(desk) } }
+        code = show_pane(desk, signals, repo)
+        // Pekerja menghentikan agent-nya, mencatat hasilnya, lalu juru tulis selesai.
+        desk.closing.store(true, .Release)
+        std.sync.Channel.close(desk.works)
+        team.join()
+        std.sync.Channel.close(desk.inbox)
+        clerk.join()
+    }
+    release_desk(move desk)
+    signals.close()?
+    if code != 0 { std.sys.Stdio.eprintln("jendela tidak bisa dibuka; lihat bagian aplikasi desktop di README") }
+    code
+}
+
+/// Jeda paling lama sebelum jendela memeriksa kabar baru dan sinyal.
+priv const POLL_MS: u64 = 200
+
+/// Menampilkan jendela sampai ditutup atau ada sinyal berhenti, misalnya Ctrl-C di terminal.
+priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, repo: str) -> u8 needs { ui.WindowHost, std.sys.Signals } {
+    let r = ui.app.Runner.open<ui.app.Main, Act>()
+    defer r.close()
+    r.set_idle_wait_ms(POLL_MS)
+    let pane = new_pane(repo)
+    let opened = false
+    loop {
+        if try { std.sys.Signals.wait(signals, .Some(0))? is .Some(_) } catch { std.sys.IoError { .. } => true } { return 0 }
+        let fresh = desk.board.with { b => if b.rev != pane.board.rev { Option<Board>.Some(b.clone()) } else { Option<Board>.None } }
+        if move fresh is .Some(b) {
+            pane.board = b
+            r.invalidate_all()
+        }
+        let more = r.next(mut pane, { _s, mut sh => sh.window(ui.app.MAIN, "Aorta", 1120.0, 760.0) }, { _w, s, mut v => draw_pane(s, mut v) }, { mut s, move act, mut _cmds =>
+            if react(mut s, move act) is .Some(request) { ask(desk, request) }
+        })
+        if !opened && !r.is_open(ui.app.MAIN) { return if more { 2 } else { 0 } }
+        opened = true
+        if !more { return 0 }
+    }
+}
