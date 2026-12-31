@@ -1,4 +1,4 @@
-namespace aorta
+namespace crossmatch
 
 test "sebutan agent dibaca menurut urutan" {
     assert mentioned("@codex, buat tes. @claude: bantu, @codex lagi") == [.Codex, .Claude]
@@ -23,7 +23,7 @@ test "perintah memuat memori dan ucapan terbaru, dan tetap muat di satu argumen"
 
 test "perubahan tiap giliran dihitung terpisah" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
         test_repo(tmp.path())?
         let tree = create_worktree(tmp.path(), "chat")?

@@ -1,4 +1,4 @@
-namespace aorta
+namespace crossmatch
 
 /// Menunggu paling lama 10 detik sampai `Board` memenuhi `done`.
 priv fn wait_board(desk: Desk, done: |Board| -> bool) -> Board needs { std.sys.Clock } {
@@ -24,9 +24,9 @@ priv fn finished(repo: str, task: str, text: str) needs { std.sys.Process, std.s
 
 test "jendela hanya menggabungkan commit yang ditampilkan" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
-        let home = std.r#test.TempDir.with_prefix("aorta-data")?
+        let home = std.r#test.TempDir.with_prefix("crossmatch-data")?
         defer home.close_quiet()
         let data = home.path().clone()
         let repo = tmp.path()
@@ -71,16 +71,16 @@ test "jendela hanya menggabungkan commit yang ditampilkan" {
 
 test "menutup jendela menghentikan agent dan mencatatnya" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
-        let home = std.r#test.TempDir.with_prefix("aorta-data")?
+        let home = std.r#test.TempDir.with_prefix("crossmatch-data")?
         defer home.close_quiet()
         let data = home.path().clone()
         let repo = tmp.path()
         test_repo(repo)?
         let id: i64 = 0
         provide { sql.sqlite.Open(store_path(repo), sql.sqlite.OpenOptions {}) } {
-            std.sys.Fs.make_dir_all(std.path.join(repo, ".aorta"))?
+            std.sys.Fs.make_dir_all(std.path.join(repo, ".crossmatch"))?
             prepare_store()?
             id = record_start(Job { agent: .Claude, task: "lama", prompt: "x" }, unix_now())?
         }
@@ -121,9 +121,9 @@ priv fn play(desk: Desk, output: str, file: str) -> str needs { std.sys.Fs } fai
 
 test "agent di satu chat bergiliran, saling membaca, dan memakai memori" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
-        let home = std.r#test.TempDir.with_prefix("aorta-data")?
+        let home = std.r#test.TempDir.with_prefix("crossmatch-data")?
         defer home.close_quiet()
         let data = home.path().clone()
         let repo = tmp.path()
@@ -135,15 +135,15 @@ test "agent di satu chat bergiliran, saling membaca, dan memakai memori" {
             let clerk = fork { serve_desk(desk, data, repo, AgentQueue { env: .None, bypassed: false }) }
             ask(desk, .Send { chat: .None, text: "@claude tulis fitur, @agy tinjau", agents: [.Claude, .Antigravity] })
             seen.push(wait_board(desk, { b => b.pending.len() == 2 }))
-            let first = try { play(desk, "fitur jadi\nMEMORI: rupiah bulat", "baru.txt")? } catch { std.sys.IoError { .. } => "" }
-            let second = try { play(desk, "sudah bagus", "")? } catch { std.sys.IoError { .. } => "" }
+            let first = play(desk, "fitur jadi\nMEMORI: rupiah bulat", "baru.txt") ?? ""
+            let second = play(desk, "sudah bagus", "") ?? ""
             let done = wait_board(desk, { b => b.pending.is_empty() && b.chats.len() == 1 })
             seen.push(done.clone())
             if done.detail is .Some(d) {
                 ask(desk, .Decide { id: d.replies[0].turn.id, text: "rupiah bulat", kept: true })
                 seen.push(wait_board(desk, { b => b.notes.len() == 1 }))
                 ask(desk, .Send { chat: .Some(d.task.clone()), text: "lanjut", agents: [.Codex] })
-                let third = try { play(desk, "lanjutannya", "")? } catch { std.sys.IoError { .. } => "" }
+                let third = play(desk, "lanjutannya", "") ?? ""
                 prompts = [first, second, third]
             }
             let _ = wait_board(desk, { b => b.pending.is_empty() })
@@ -172,9 +172,9 @@ test "agent di satu chat bergiliran, saling membaca, dan memakai memori" {
 
 test "chat biasa hanya membaca, dan proyek lain tetap bekerja" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
-        let home = std.r#test.TempDir.with_prefix("aorta-data")?
+        let home = std.r#test.TempDir.with_prefix("crossmatch-data")?
         defer home.close_quiet()
         let data = home.path().clone()
         let repo = tmp.path()
@@ -192,7 +192,7 @@ test "chat biasa hanya membaca, dan proyek lain tetap bekerja" {
             ask(desk, .Visit { repo: lounge.clone() })
             ask(desk, .Send { chat: .None, text: "apa kabar", agents: [.Claude] })
             seen.push(wait_board(desk, { b => b.plain && b.pending.len() == 1 }))
-            let _ = try { play(desk, "fitur jadi", "baru.txt")? } catch { std.sys.IoError { .. } => "" }
+            let _ = play(desk, "fitur jadi", "baru.txt") ?? ""
             let job = desk.works.recv() catch { std.sync.ChannelClosed {} => Work { ticket: Ticket { room: 9, id: 9 }, cmd: sh(""), limit_ns: 0 } }
             args = job.cmd.args.clone()
             cwd = job.cmd.cwd.clone()

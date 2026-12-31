@@ -1,5 +1,5 @@
 /// Satu antarmuka untuk tiga CLI agent: mulai, baca keluaran, batal.
-namespace aorta
+namespace crossmatch
 
 /// CLI resmi yang didukung.
 @derive(Eq, Copy)
@@ -13,9 +13,9 @@ pub enum Agent {
 @derive(Eq, Copy)
 pub enum End {
     Exited { exit: std.sys.Exit },
-    /// Aorta menghentikannya karena batas waktu.
+    /// Crossmatch menghentikannya karena batas waktu.
     TimedOut,
-    /// Aorta menghentikannya karena pengguna membatalkan.
+    /// Crossmatch menghentikannya karena pengguna membatalkan.
     Cancelled,
 }
 
@@ -25,7 +25,7 @@ pub struct AgentRun {
     end: End,
     elapsed_ns: u64,
     stdout: str,
-    /// Kosong jika Aorta yang menghentikan prosesnya.
+    /// Kosong jika Crossmatch yang menghentikan prosesnya.
     stderr: str,
 }
 

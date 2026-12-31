@@ -1,4 +1,4 @@
-namespace aorta
+namespace crossmatch
 
 test "diff diurai per berkas dengan nomor baris" {
     let files = parse_diff("diff --git a/x.sql b/x.sql\nindex 1..2 100644\n--- a/x.sql\n+++ b/x.sql\n@@ -3,2 +3,3 @@ fn\n satu\n--- komentar\n+++ dua\n+tiga\ndiff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755".lines())

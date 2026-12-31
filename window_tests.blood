@@ -1,4 +1,4 @@
-namespace aorta
+namespace crossmatch
 
 priv fn sample_turn(id: i64, agent: str, message: i64) -> Turn {
     Turn { id, task: "coba", agent: agent.clone(), prompt: "tulis fitur", status: "selesai", started_at: 1, ended_at: .Some(2), message, model: "" }
@@ -135,7 +135,7 @@ test "proyek, chat biasa, dan model dipilih dari jendela" {
     assert s.picking is .None
 }
 
-test "tombol bingkai hanya ada jika Aorta menggambar bingkainya" {
+test "tombol bingkai hanya ada jika Crossmatch menggambar bingkainya" {
     let s = pane_with(.None, 0)
     assert act_head(s).is_empty()
     s.framed = true

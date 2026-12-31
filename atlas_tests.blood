@@ -1,4 +1,4 @@
-namespace aorta
+namespace crossmatch
 
 test "impor hanya mengarah ke berkas yang mungkin" {
     assert imports("a.py", "import os, app.kasir as k\nfrom .harga import total, diskon\nx = 1") == ["os", "app.kasir", ".harga.total", ".harga.diskon", ".harga"]
@@ -12,7 +12,7 @@ test "impor hanya mengarah ke berkas yang mungkin" {
 
 test "peta menghubungkan berkas dan catatan yang menyebutnya" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
         let repo = tmp.path()
         test_repo(repo)?

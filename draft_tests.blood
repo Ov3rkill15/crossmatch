@@ -1,4 +1,4 @@
-namespace aorta
+namespace crossmatch
 
 test "kotak pesan menyunting beberapa baris" {
     let d = new_draft()

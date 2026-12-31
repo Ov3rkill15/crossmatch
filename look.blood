@@ -1,5 +1,5 @@
 /// Warna, huruf, dan potongan kecil yang dipakai di seluruh jendela.
-namespace aorta
+namespace crossmatch
 
 /// Panel kaca. Pustaka `ui` tidak bisa memburamkan latar di Linux, jadi panelnya hampir pekat
 /// supaya teks tetap terbaca. Warnanya dicampur secara linear, sehingga putih 5% di sini terlihat

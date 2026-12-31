@@ -1,5 +1,5 @@
 /// Mengurai keluaran `git diff` menjadi berkas dan baris bernomor untuk ditampilkan.
-namespace aorta
+namespace crossmatch
 
 @derive(Eq, Copy)
 pub enum LineKind { Same, Added, Removed, Hunk, Note }

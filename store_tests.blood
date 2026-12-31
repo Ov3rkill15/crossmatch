@@ -1,4 +1,4 @@
-namespace aorta
+namespace crossmatch
 
 test "riwayat menyimpan status akhir dan mengurutkan dari yang terbaru" {
     provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {

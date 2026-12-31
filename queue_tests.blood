@@ -1,4 +1,4 @@
-namespace aorta
+namespace crossmatch
 
 /// Compiler palsu di `dir` yang mencatat kapan mulai dan selesai ke `log`.
 fn fake_blood(dir: str, log: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
@@ -19,7 +19,7 @@ fn one_at_a_time(log: str) -> bool {
 
 test "tiga agent bersamaan hanya menjalankan satu compiler pada satu waktu" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
         let log = std.path.join(tmp.path(), "log")
         let real = fake_blood(tmp.path(), log)?
@@ -46,7 +46,7 @@ test "tiga agent bersamaan hanya menjalankan satu compiler pada satu waktu" {
 
 test "compiler yang memanggil compiler tidak macet" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
         let real = fake_blood(tmp.path(), std.path.join(tmp.path(), "log"))?
         let cmd = sh("blood nested")
@@ -60,7 +60,7 @@ test "compiler yang memanggil compiler tidak macet" {
 
 test "menghentikan pemegang giliran melepas antrean" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
         let env = queue_env(tmp.path(), "/bin/sleep")?
         let holder = sh("blood 60")
@@ -80,7 +80,7 @@ test "menghentikan pemegang giliran melepas antrean" {
 
 test "antrean yang terlewati oleh profil shell terdeteksi" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
         let home = tmp.path()
         let env = queue_env(home, "/bin/true")?

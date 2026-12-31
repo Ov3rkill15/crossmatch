@@ -1,4 +1,4 @@
-namespace aorta
+namespace crossmatch
 
 test "pemakaian Claude Code dibaca dari keluaran resminya" {
     let text = "You are using your subscription\n\nCurrent session: 27% used · 1h 27m of 5h · resets Jan 1, 2027, 12:30am (Asia/Jakarta)\nCurrent week (all models): 45% used · day 3 of 7 · resets May 5, 2027, 12pm (Asia/Jakarta)\nLast 24h · 38 requests"
@@ -34,7 +34,7 @@ test "pemakaian dan model Codex" {
 
 test "model pilihan diingat" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
         let crews = load_crews(tmp.path())
         assert crews.len() == 3 && model_label(crews[0]) == "Bawaan"

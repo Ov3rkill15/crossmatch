@@ -1,5 +1,5 @@
 /// Tampilan terminal: daftar tugas, diff tugas yang dipilih, dan jalan ke persetujuan.
-namespace aorta
+namespace crossmatch
 
 /// Satu tugas di layar.
 pub struct Entry {
@@ -33,7 +33,7 @@ fn mergeable(s: Screen) -> bool {
 
 fn draw(s: Screen, mut v: tui.View<Msg>) {
     v.col(tui.Box { width: .Fill, height: .Fill, padding: .xy(1, 0), gap: 1 }) { mut v =>
-        v.text("Aorta", .{ bold: true })
+        v.text("Crossmatch", .{ bold: true })
         v.row(tui.Box { width: .Fill, height: .Fill, gap: 2 }) { mut v =>
             v.scroll("tugas", tui.Scroll { width: .Percent(35), height: .Fill }) { mut v =>
                 if s.entries.is_empty() { v.text("Belum ada tugas", .{ dim: true }) }
@@ -75,7 +75,7 @@ fn update(mut s: Screen, msg: Msg) -> tui.Action {
 /// persetujuannya tetap diminta terpisah lewat `ask_approval`.
 pub fn show_tasks(move entries: Vec<Entry>) -> Option<str> needs { std.os.Libc, std.os.ExitCleanup, std.sys.Env, terminal.HostSys, terminal.TermWakeCtlSys } {
     let s = Screen { entries: move entries, selected: 0, merge: false }
-    let config = tui.RunConfig { title: "Aorta" }
+    let config = tui.RunConfig { title: "Crossmatch" }
     let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
     let wake = terminal.WakeChannel.open()
     defer terminal.WakeChannel.close(move wake)

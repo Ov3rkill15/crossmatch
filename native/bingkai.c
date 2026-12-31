@@ -1,7 +1,7 @@
 #define _GNU_SOURCE
 // Bingkai jendela lewat X11. Pustaka `ui` tidak punya fungsi untuk mengecilkan, membesarkan, atau
 // menggeser jendela, jadi permintaannya dikirim ke pengelola jendela lewat koneksi sendiri. Bingkai
-// bawaannya dilepas karena Aorta menggambar bilahnya sendiri.
+// bawaannya dilepas karena Crossmatch menggambar bilahnya sendiri.
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,7 +56,7 @@ static int32_t ask(const char *type, uint32_t a, uint32_t b, uint32_t c, uint32_
 
 // Dipanggil sebelum jendela dibuka. Di Wayland tidak ada cara untuk memindahkan jendela dari luar
 // `ui`, jadi X11 didahulukan jika ada.
-int32_t aorta_frame_prefer(void) {
+int32_t crossmatch_frame_prefer(void) {
     const char *display = getenv("DISPLAY");
     if (!display || !display[0]) return -1;
     conn = xcb_connect(NULL, NULL);
@@ -71,7 +71,7 @@ int32_t aorta_frame_prefer(void) {
 
 // Melepas bingkai bawaan. Pengelola jendela membacanya saat jendela dipetakan, jadi dipanggil
 // selagi jendelanya masih tersembunyi.
-int32_t aorta_frame_strip(void) {
+int32_t crossmatch_frame_strip(void) {
     if (!conn) return -1;
     window = find(root, 0);
     if (!window) return -1;
@@ -83,14 +83,14 @@ int32_t aorta_frame_strip(void) {
     return failed ? -1 : 0;
 }
 
-int32_t aorta_frame_minimize(void) { return window ? ask("WM_CHANGE_STATE", 3, 0, 0, 0, 0) : -1; }
+int32_t crossmatch_frame_minimize(void) { return window ? ask("WM_CHANGE_STATE", 3, 0, 0, 0, 0) : -1; }
 
-int32_t aorta_frame_maximize(void) {
+int32_t crossmatch_frame_maximize(void) {
     return window ? ask("_NET_WM_STATE", 2, atom("_NET_WM_STATE_MAXIMIZED_VERT"), atom("_NET_WM_STATE_MAXIMIZED_HORZ"), 1, 0) : -1;
 }
 
 // 1 jika jendela sedang besar.
-int32_t aorta_frame_maximized(void) {
+int32_t crossmatch_frame_maximized(void) {
     if (!window || xcb_connection_has_error(conn)) return 0;
     uint32_t states[16];
     xcb_atom_t vert = atom("_NET_WM_STATE_MAXIMIZED_VERT");
@@ -101,7 +101,7 @@ int32_t aorta_frame_maximized(void) {
 
 // Menyerahkan seretan ke pengelola jendela. `direction` menurut _NET_WM_MOVERESIZE: 0-7 sisi dan
 // sudut searah jarum jam dari kiri atas, 8 menggeser.
-int32_t aorta_frame_drag(uint32_t direction) {
+int32_t crossmatch_frame_drag(uint32_t direction) {
     if (!window) return -1;
     xcb_query_pointer_reply_t *p = xcb_query_pointer_reply(conn, xcb_query_pointer(conn, root), NULL);
     if (!p) return -1;

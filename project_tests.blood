@@ -1,8 +1,8 @@
-namespace aorta
+namespace crossmatch
 
 test "proyek terakhir diingat tanpa ganda dan tanpa folder yang hilang" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
         let file = projects_path(tmp.path())
         assert recent_projects(file).is_empty()

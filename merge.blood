@@ -1,5 +1,5 @@
 /// Menggabungkan hasil tugas ke branch yang aktif di repo utama, hanya dengan persetujuan pengguna.
-namespace aorta
+namespace crossmatch
 
 /// Izin pengguna untuk menggabungkan persis satu commit. Hanya `ask_approval` (terminal) dan
 /// `approve_review` (jendela) yang membuatnya, dan `merge_approved` tidak bisa dipanggil tanpanya.

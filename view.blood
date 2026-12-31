@@ -1,5 +1,5 @@
-/// Gambar jendela Aorta: daftar chat, percakapan, perubahan, dan memori.
-namespace aorta
+/// Gambar jendela Crossmatch: daftar chat, percakapan, perubahan, dan memori.
+namespace crossmatch
 
 pub fn draft_id() -> ui.Id { ui.key("root").child("app").child("body").child("main").child("frame").child("composer").child("box").child("field").child("input") }
 pub fn query_id() -> ui.Id { ui.key("root").child("palette").child("box").child("query") }
@@ -118,7 +118,7 @@ priv fn draw_head(s: Pane, mut v: ui.View<Act>) {
     v.row("head", ui.Box { h: .Fixed { pt: 44.0 }, align: .Center, gap: 12.0, style: bar }) { mut v =>
         if s.framed { v.on_drag { e => pull(e, MOVE) } }
         v.row("left", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
-            say(mut v, "title", "Aorta", 16.0, f.semi, INK)
+            say(mut v, "title", "Crossmatch", 16.0, f.semi, INK)
             quiet(mut v, f, "repo", if s.board.plain { "Chat biasa" } else if s.board.branch.is_empty() { repo_name(s.board.repo) } else { "${repo_name(s.board.repo)}, cabang ${s.board.branch}" }, .Query { text: "proyek" })
         }
         v.row("find", ui.Box { w: .Fixed { pt: 380.0 }, h: .Fixed { pt: 30.0 }, align: .Center, style: find }) { mut v =>
@@ -639,7 +639,7 @@ priv fn draw_changes(s: Pane, mut v: ui.View<Act>) {
             }
         }
         for i in 0..files.len() { draw_file(s, d, files[i], i, mut v) }
-        if d.hidden > 0 { say_wrapped(mut v, "hidden", "${d.hidden} baris lagi tidak ditampilkan. Gabungkan lewat terminal: aorta gabung ${d.task}", 13.5, f.regular, RED) }
+        if d.hidden > 0 { say_wrapped(mut v, "hidden", "${d.hidden} baris lagi tidak ditampilkan. Gabungkan lewat terminal: crossmatch gabung ${d.task}", 13.5, f.regular, RED) }
     }
     draw_actions(s, d, files.len(), mut v)
 }

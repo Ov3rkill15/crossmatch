@@ -2,7 +2,7 @@
 ///
 /// Di proyek Blood, hubungan berasal dari compiler. Untuk Python, JavaScript, TypeScript, C, dan Rust,
 /// hubungan dibaca dari baris impor yang mengarah ke berkas yang ada. Bahasa lain tampil tanpa garis.
-namespace aorta
+namespace crossmatch
 
 /// Berkas terbanyak yang digambar, supaya petanya tetap terbaca dan ringan.
 priv const MAX_FILES: u64 = 240
@@ -53,7 +53,7 @@ pub fn chart(repo: str, env: Option<Vec<str>>, notes: Vec<str>) -> Atlas needs {
     for i in 0..files.len() {
         if language(files[i]) == "" || language(files[i]) == "blood" { continue }
         // Berkas yang besar, biner, atau hilang tetap tampil, hanya tanpa hubungan.
-        let text = std.sys.Fs.read_text(std.path.join(repo, files[i])) catch { _ => continue }
+        let text = std.sys.Fs.read_text(std.path.join(repo, files[i])) ?? ""
         if text.len() > MAX_READ { continue }
         for name in imports(files[i], text) {
             for guess in places_of(files[i], name) {
@@ -193,7 +193,7 @@ priv fn after(line: str, mark: str) -> Option<str> {
 
 /// Jalur yang mungkin dimaksud `name` di berkas `path`, dari yang paling mungkin.
 pub fn places_of(path: str, name: str) -> Vec<str> {
-    let dir = std.path.parent(path) catch { std.NotFound {} => "" }
+    let dir = std.path.parent(path) ?? ""
     let out: Vec<str> = []
     match language(path) {
         "py" => {
@@ -202,7 +202,7 @@ pub fn places_of(path: str, name: str) -> Vec<str> {
             let rest = name[up..name.len()].clone().replace(".", "/")
             let bases: Vec<str> = if up == 0 { [dir.clone(), "", "src"] } else {
                 let base = dir.clone()
-                for _ in 1..up { base = std.path.parent(base) catch { std.NotFound {} => "" } }
+                for _ in 1..up { base = std.path.parent(base) ?? "" }
                 [base]
             }
             for b in bases {
@@ -225,7 +225,7 @@ pub fn places_of(path: str, name: str) -> Vec<str> {
             out.push(beside("include", name))
         }
         "rs" => {
-            let file = std.path.file_name(path) catch { std.NotFound {} => "" }
+            let file = std.path.file_name(path) ?? ""
             let base = if file == "main.rs" || file == "lib.rs" || file == "mod.rs" { dir } else { path[0..path.len() - 3].clone() }
             out.push(beside(base, "$name.rs"))
             out.push(beside(base, "$name/mod.rs"))

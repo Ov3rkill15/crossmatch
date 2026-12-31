@@ -1,4 +1,4 @@
-namespace aorta
+namespace crossmatch
 
 /// Repositori git baru di `dir` dengan satu commit berisi `a.txt`.
 fn test_repo(dir: str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
@@ -17,7 +17,7 @@ test "nama tugas yang berbahaya ditolak" {
 
 test "diff memuat file baru, perubahan, dan commit agent tanpa menyentuh main" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
         let repo = tmp.path()
         test_repo(repo)?
@@ -38,7 +38,7 @@ test "diff memuat file baru, perubahan, dan commit agent tanpa menyentuh main" {
 
 test "tugas yang sama tidak bisa dibuat dua kali" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
         let repo = tmp.path()
         test_repo(repo)?

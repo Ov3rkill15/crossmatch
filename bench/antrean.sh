@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Membandingkan RAM puncak dan waktu tiga agent yang memanggil compiler Blood bersamaan, dengan dan
-# tanpa antrean Aorta. Dependensi dikompilasi sekali di awal; tiap putaran mulai dari salinan cache
+# tanpa antrean Crossmatch. Dependensi dikompilasi sekali di awal; tiap putaran mulai dari salinan cache
 # itu, lalu tiap agent mengubah kode proyek dan menjalankan check, test, dan build.
 # Pakai: bench/antrean.sh [JUMLAH_PUTARAN]
 set -euo pipefail
 export LC_ALL=C
 root=$(cd "$(dirname "$0")/.." && pwd)
 real=$(command -v blood)
-shim=$HOME/.cache/aorta/bin
-[ -x "$shim/blood" ] || { echo "jalankan 'aorta run' sekali dulu agar antrean terpasang" >&2; exit 1; }
+shim=$HOME/.cache/crossmatch/bin
+[ -x "$shim/blood" ] || { echo "jalankan 'crossmatch run' sekali dulu agar antrean terpasang" >&2; exit 1; }
 work=$(mktemp -d); trap '[ -z "${group:-}" ] || pkill -g "$group" || true; rm -rf "$work"' EXIT
 
 # Total PSS (KiB) proses blood dan clang di bawah grup proses $1: halaman bersama tidak dihitung ganda.
@@ -40,11 +40,11 @@ wait
 G
   local start end peak=0 now
   start=$(date +%s%N)
-  W="$work/r" PATH="$2" AORTA_BLOOD="$real" AORTA_LOCK="$HOME/.cache/aorta/compiler.lock" setsid bash "$work/go.sh" &
+  W="$work/r" PATH="$2" CROSSMATCH_BLOOD="$real" CROSSMATCH_LOCK="$HOME/.cache/crossmatch/compiler.lock" setsid bash "$work/go.sh" &
   local pid=$!; group=$pid
   while [ -n "$(jobs -rp)" ]; do now=$(pss "$pid"); [ "$now" -gt "$peak" ] && peak=$now; sleep 0.02; done
   wait "$pid"; end=$(date +%s%N)
-  for i in 1 2 3; do [ -x "$work/r/$i/aorta" ] || { cat "$work/r/log$i" >&2; echo "build gagal" >&2; exit 1; }; done
+  for i in 1 2 3; do [ -x "$work/r/$i/crossmatch" ] || { cat "$work/r/log$i" >&2; echo "build gagal" >&2; exit 1; }; done
   printf '%s\t%d MiB\t%d ms\n' "$1" $((peak / 1024)) $(((end - start) / 1000000))
 }
 

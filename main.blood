@@ -1,5 +1,5 @@
-/// Perintah `aorta`.
-namespace aorta
+/// Perintah `crossmatch`.
+namespace crossmatch
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random } {
     try {
@@ -50,7 +50,7 @@ priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, st
     }
     if args.len() == 1 && args[0] == "gui" {
         // Dari pintasan Windows, foldernya bukan proyek; jendela membuka proyek terakhir.
-        let here = try { Option.Some(repo_root()?) } catch {
+        let here = try { Option.Some(git(".", ["rev-parse", "--show-toplevel"])?.trim().clone()) } catch {
             GitError { .. } => Option<str>.None
             _ => ?
         }
@@ -161,11 +161,13 @@ priv fn merge_task(repo: str, task: str) -> u8 needs { std.sys.Stdio, std.sys.Pr
 }
 
 /// Berkas riwayat milik `repo`.
-pub fn store_path(repo: str) -> str { std.path.join(repo, ".aorta/riwayat.db") }
+pub fn store_path(repo: str) -> str { std.path.join(repo, ".crossmatch/riwayat.db") }
 
 /// Akar repositori git yang memuat folder saat ini.
-priv fn repo_root() -> str needs { std.sys.Process } fails { std.sys.IoError, GitError } {
-    git(".", ["rev-parse", "--show-toplevel"])?.trim()
+priv fn repo_root() -> str needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
+    let repo = git(".", ["rev-parse", "--show-toplevel"])?.trim().clone()
+    adopt_repo(repo)?
+    repo
 }
 
 /// Batas waktu 1 sampai 3600 detik, dalam nanodetik.
@@ -174,7 +176,7 @@ priv fn parse_limit(text: str) -> Option<u64> {
     if seconds == 0 || seconds > 3600 { .None } else { .Some(seconds * 1_000_000_000) }
 }
 
-/// Mencetak hasil agent `label` dan mengembalikan kode keluar untuk Aorta; 124 berarti batas waktu
+/// Mencetak hasil agent `label` dan mengembalikan kode keluar untuk Crossmatch; 124 berarti batas waktu
 /// dan 130 berarti dibatalkan.
 priv fn report(label: str, result: Result<AgentRun, std.sys.IoError>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
     match result {
@@ -197,7 +199,7 @@ priv fn report(label: str, result: Result<AgentRun, std.sys.IoError>) -> u8 need
 }
 
 priv fn usage() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("pakai:\n  aorta ask AGENT DETIK PROMPT\n  aorta run DETIK AGENT TUGAS PROMPT [AGENT TUGAS PROMPT]...\n  aorta diff TUGAS\n  aorta merge TUGAS\n  aorta remove TUGAS\n  aorta log\n  aorta tui\n  aorta gui\nAGENT: claude, codex, agy")
+    std.sys.Stdio.eprintln("pakai:\n  crossmatch ask AGENT DETIK PROMPT\n  crossmatch run DETIK AGENT TUGAS PROMPT [AGENT TUGAS PROMPT]...\n  crossmatch diff TUGAS\n  crossmatch merge TUGAS\n  crossmatch remove TUGAS\n  crossmatch log\n  crossmatch tui\n  crossmatch gui\nAGENT: claude, codex, agy")
     2
 }
 

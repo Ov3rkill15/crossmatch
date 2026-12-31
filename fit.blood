@@ -1,6 +1,6 @@
 /// Kecocokan antar chat: selagi agent bekerja, hasil sementara semua chat digabung di belakang layar
 /// dan diperiksa compiler. Branch, folder kerja, dan indeks git milik agent tidak disentuh.
-namespace aorta
+namespace crossmatch
 
 /// Chat terbaru yang ikut diperiksa.
 pub const MAX_FIT: u64 = 6
@@ -49,7 +49,7 @@ pub fn new_bench(repo: str, env: Option<Vec<str>>) -> Bench { Bench { repo: repo
 /// Hasil sementara satu chat sebagai commit lepas.
 struct Side { task: str, base: str, commit: str, tree: str }
 
-priv fn bench_dir(repo: str) -> str { std.path.join(repo, ".aorta/cek") }
+priv fn bench_dir(repo: str) -> str { std.path.join(repo, ".crossmatch/cek") }
 
 /// Berkas pesan untuk agent di chat `task`. Pembungkus `blood` mencetaknya, jadi agent membacanya
 /// selagi masih bekerja.
@@ -168,7 +168,7 @@ priv fn git_index(dir: str, index: str, args: Vec<str>) -> str needs { std.sys.P
 
 /// Commit yang tidak dimiliki branch mana pun; git membersihkannya sendiri nanti.
 priv fn loose_commit(repo: str, tree: str, parents: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, GitError } {
-    let args: Vec<str> = ["-c", "user.name=Aorta", "-c", "user.email=aorta@localhost", "-c", "commit.gpgSign=false", "commit-tree", tree.clone(), "-m", "Pemeriksaan kecocokan"]
+    let args: Vec<str> = ["-c", "user.name=Crossmatch", "-c", "user.email=crossmatch@localhost", "-c", "commit.gpgSign=false", "commit-tree", tree.clone(), "-m", "Pemeriksaan kecocokan"]
     for p in parents {
         args.push("-p")
         args.push(p.clone())
@@ -207,7 +207,7 @@ priv fn stack(repo: str, head: str, commits: Vec<str>) -> (str, u64) needs { std
     (tree, merged)
 }
 
-/// Menulis isi `$$4` ke folder pemeriksaan lalu memeriksanya. `flock` mencegah dua Aorta memakai
+/// Menulis isi `$$4` ke folder pemeriksaan lalu memeriksanya. `flock` mencegah dua Crossmatch memakai
 /// folder itu bersamaan.
 priv const CHECK: str = "GIT_INDEX_FILE=\"$$3\" git -C \"$$1\" --work-tree=\"$$2\" read-tree -u --reset \"$$4\" || exit 97; cd \"$$2\" && exec blood check --all-errors"
 
@@ -251,7 +251,7 @@ pub fn notice_text(fit: Fit, task: str) -> str {
     for c in clashes_of(fit, task) {
         for i in 0..fit.tasks.len() { if fit.tasks[i] == c.other { parts.push("Perubahan di chat \"${c.other}\":\n${fit.diffs[i]}") } }
     }
-    if parts.is_empty() { "" } else { "Aorta: pemeriksaan kecocokan\n${std.text.join(parts, "\n\n")}\n" }
+    if parts.is_empty() { "" } else { "Crossmatch: pemeriksaan kecocokan\n${std.text.join(parts, "\n\n")}\n" }
 }
 
 /// Proyek yang perlu diawasi. `turns` naik setiap kali ada yang terjadi di sana.
@@ -283,7 +283,7 @@ pub fn watch_fit(desk: Desk, queue: AgentQueue) needs { std.sys.Process, std.sys
             let _ = benches.insert(w.room, move bench)
             let _ = last.insert(w.room, std.sys.Clock.now())
             if move fit is .Some(found) {
-                for t in w.tasks { std.sys.write_text(notice_path(w.repo, t), notice_text(found, t)) catch { std.sys.IoError { .. } => {} } }
+                for t in w.tasks { let _ = std.sys.write_text(notice_path(w.repo, t), notice_text(found, t)) ?? () }
                 let _ = desk.inbox.try_send(.Fitted { room: w.room, fit: found })
             }
         }

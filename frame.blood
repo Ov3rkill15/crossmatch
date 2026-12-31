@@ -1,13 +1,13 @@
 /// Bingkai jendela: kecilkan, besarkan, tutup, geser, dan ubah ukuran. Isinya di `native/bingkai.c`.
-namespace aorta
+namespace crossmatch
 
 pub extern service Frame {
-    fn prefer() -> i32 = "aorta_frame_prefer"
-    fn strip() -> i32 = "aorta_frame_strip"
-    fn minimize() -> i32 = "aorta_frame_minimize"
-    fn maximize() -> i32 = "aorta_frame_maximize"
-    fn maximized() -> i32 = "aorta_frame_maximized"
-    fn drag(direction: u32) -> i32 = "aorta_frame_drag"
+    fn prefer() -> i32 = "crossmatch_frame_prefer"
+    fn strip() -> i32 = "crossmatch_frame_strip"
+    fn minimize() -> i32 = "crossmatch_frame_minimize"
+    fn maximize() -> i32 = "crossmatch_frame_maximize"
+    fn maximized() -> i32 = "crossmatch_frame_maximized"
+    fn drag(direction: u32) -> i32 = "crossmatch_frame_drag"
 }
 
 /// Tindakan pada bingkai.
@@ -16,7 +16,7 @@ pub enum FrameAct {
     Minimize,
     Maximize,
     Close,
-    /// Arah seretan menurut `aorta_frame_drag`; 8 berarti menggeser.
+    /// Arah seretan menurut `crossmatch_frame_drag`; 8 berarti menggeser.
     Drag { direction: u32 },
 }
 

@@ -1,7 +1,7 @@
 /// Pekerjaan di balik jendela: satu juru tulis memegang git dan riwayat semua proyek, dan sampai
 /// `MAX_PARALLEL` pekerja menjalankan agent. Jendela hanya mengirim `Request` dan membaca `Board`,
 /// jadi tidak pernah menunggu git.
-namespace aorta
+namespace crossmatch
 
 /// Baris diff paling banyak di jendela. Yang lebih panjang hanya bisa disetujui lewat terminal,
 /// supaya tidak ada perubahan yang digabung tanpa terlihat.
@@ -203,7 +203,7 @@ pub fn work(desk: Desk) needs { std.sys.Process, std.sys.Clock } {
     }
 }
 
-/// Mengerjakan `errands` satu per satu sampai ditutup. `data` adalah folder data Aorta.
+/// Mengerjakan `errands` satu per satu sampai ditutup. `data` adalah folder data Crossmatch.
 pub fn run_errands(desk: Desk, data: str, zone: i64) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     loop {
         let errand = desk.errands.recv() catch { std.sync.ChannelClosed {} => return }
@@ -231,7 +231,7 @@ pub fn run_errands(desk: Desk, data: str, zone: i64) needs { std.sys.Process, st
     }
 }
 
-/// Tempat chat biasa di folder data Aorta, dan folder kosong tempat agent-nya berjalan.
+/// Tempat chat biasa di folder data Crossmatch, dan folder kosong tempat agent-nya berjalan.
 pub fn plain_home(data: str) -> str { std.path.join(data, "obrolan") }
 priv fn plain_folder(data: str) -> str { std.path.join(plain_home(data), "ruang") }
 
@@ -279,12 +279,12 @@ priv fn folder_of(c: Room, task: str) -> str { if c.plain { std.path.join(c.repo
 struct Clerk { data: str, queue: AgentQueue, rooms: Vec<Room>, shown: u64, crews: Vec<Crew> }
 
 /// Melayani `inbox` sampai ditutup dan kosong, dimulai dari proyek `repo`. `data` adalah folder data
-/// Aorta. Kalau ada yang tidak bisa dibuka, alasannya ditampilkan di jendela.
+/// Crossmatch. Kalau ada yang tidak bisa dibuka, alasannya ditampilkan di jendela.
 pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let c = Clerk { data: data.clone(), queue: queue.clone(), rooms: [new_room(0, plain_home(data), true)], shown: 0, crews: load_crews(data) }
     for p in recent_projects(projects_path(data)) { c.rooms.push(new_room(c.rooms.len(), p, false)) }
     // Pemeriksaan pemakaian berjalan di sini. Jika foldernya gagal dibuat, pemeriksaannya yang melapor.
-    try { std.sys.Fs.make_dir_all(plain_folder(data))? } catch { std.sys.IoError { .. } => {} }
+    let _ = std.sys.Fs.make_dir_all(plain_folder(data)) ?? ()
     for a in AGENTS { let _ = desk.errands.try_send(.Check { agent: a }) }
     visit(desk, mut c, repo)
     if queue.bypassed { tell(desk, "Peringatan: $QUEUE_BYPASSED") }
@@ -352,7 +352,7 @@ priv fn visit(desk: Desk, mut c: Clerk, repo: str) needs { std.sys.Process, std.
         b.branch = ""
         b.notice = ""
     }
-    if at > 0 { remember_project(projects_path(c.data), repo) catch { std.sys.IoError { .. } => {} } }
+    if at > 0 { let _ = remember_project(projects_path(c.data), repo) ?? () }
     attend(desk, mut c, at, .None)
 }
 
@@ -372,8 +372,9 @@ priv fn with_room(desk: Desk, mut c: Clerk, at: u64, move event: Option<Event>) 
     let shown = at == c.shown
     let repo = c.rooms[at].repo.clone()
     if !c.rooms[at].ready {
-        std.sys.Fs.make_dir_all(std.path.join(repo, ".aorta"))?
-        if c.rooms[at].plain { std.sys.Fs.make_dir_all(folder_of(c.rooms[at], ""))? } else { std.sys.write_text(std.path.join(repo, ".aorta/.gitignore"), "*\n")? }
+        adopt_repo(repo)?
+        std.sys.Fs.make_dir_all(std.path.join(repo, ".crossmatch"))?
+        if c.rooms[at].plain { std.sys.Fs.make_dir_all(folder_of(c.rooms[at], ""))? } else { std.sys.write_text(std.path.join(repo, ".crossmatch/.gitignore"), "*\n")? }
     }
     provide { sql.sqlite.Open(store_path(repo), sql.sqlite.OpenOptions {}) } {
         if !c.rooms[at].ready {
@@ -477,11 +478,11 @@ priv fn dispatch(desk: Desk, mut c: Room, queue: AgentQueue, crews: Vec<Crew>) n
         let .Some(w) = take(mut c.waiting, i) else { return }
         let problem = try {
             let before = if c.plain { "" } else { snapshot(open_worktree(c.repo, w.task)?)? }
-            let cmd = agent_command(w.agent, if c.plain { .Read } else { .Edit }, w.model, prompt_for(w, c.plain, if c.plain { "" } else { notice_for(c.repo, w.task)? })?, folder_of(c, w.task))
+            let cmd = agent_command(w.agent, if c.plain { .Read } else { .Edit }, w.model, prompt_for(w, c.plain, if c.plain { "" } else { notice_for(c.repo, w.task) })?, folder_of(c, w.task))
             cmd.env = queue.env.clone()
             if !c.plain && queue.env is .Some(env) {
                 let own = env.clone()
-                own.push("AORTA_NOTICE=${notice_path(c.repo, w.task)}")
+                own.push("CROSSMATCH_NOTICE=${notice_path(c.repo, w.task)}")
                 cmd.env = .Some(own)
             }
             c.busy.push(Busy { id: w.id, task: w.task.clone(), before })
@@ -515,9 +516,9 @@ priv fn drop_waiting(mut c: Room, task: Option<str>) needs { std.sys.Clock, sql.
 }
 
 /// Ketidakcocokan terakhir untuk `task`.
-priv fn notice_for(repo: str, task: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn notice_for(repo: str, task: str) -> str needs { std.sys.Fs } {
     let path = notice_path(repo, task)
-    if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path) catch { std.Malformed { .. } => "", _ => ? } } else { "" }
+    std.sys.Fs.read_text(path) ?? ""
 }
 
 /// Perintah untuk `w`, dengan memori dan jawaban yang sudah ada saat ini.
@@ -545,13 +546,13 @@ priv fn send(mut c: Room, chat: Option<str>, text: str, agents: Vec<Agent>, crew
         .Some(t) => t.clone(),
         .None => {
             let taken = [ t.task.clone() for t in recent_turns(HISTORY)? ]
-            if !c.plain { for b in git(c.repo, ["for-each-ref", "--format=%(refname:lstrip=3)", "refs/heads/aorta"])?.lines() { taken.push(b.clone()) } }
+            if !c.plain { for b in git(c.repo, ["for-each-ref", "--format=%(refname:lstrip=3)", "refs/heads/crossmatch"])?.lines() { taken.push(b.clone()) } }
             name_from(plain_text(text), taken)
         }
     }
     for r in recent_turns(HISTORY)? {
         if r.task == task && r.ended_at is .None && !c.active.contains(r.id) {
-            fail GitError { message: "chat ini sedang dikerjakan oleh Aorta lain" }
+            fail GitError { message: "chat ini sedang dikerjakan oleh Crossmatch lain" }
         }
     }
     if !c.plain && !std.sys.Fs.exists(worktree_path(c.repo, task))? { let _ = create_worktree(c.repo, task)? }
@@ -624,7 +625,7 @@ priv fn answer(desk: Desk, mut c: Room, move request: Request, crews: Vec<Crew>)
     }
 }
 
-/// Gagal jika agent untuk `task` masih berjalan, di jendela ini atau di Aorta lain.
+/// Gagal jika agent untuk `task` masih berjalan, di jendela ini atau di Crossmatch lain.
 priv fn idle(c: Room, task: str) needs { sql.Db } fails { sql.Error, GitError } {
     for r in recent_turns(HISTORY)? {
         if r.task == task {

@@ -1,0 +1,59 @@
+/// Memindahkan data dari nama lama program ini, Aorta, tanpa kehilangan riwayat, memori, atau
+/// worktree.
+namespace crossmatch
+
+/// Berisi "mulai" selama pemindahan belum selesai, supaya yang terputus dilanjutkan.
+priv const MARK: str = ".crossmatch/pindah"
+
+/// Memindahkan `.aorta` milik `repo` jika ada dan belum dipindahkan.
+pub fn adopt_repo(repo: str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
+    if !std.sys.Fs.exists(std.path.join(repo, ".crossmatch"))? && std.sys.Fs.exists(std.path.join(repo, ".aorta"))? && old_running()? {
+        fail GitError { message: "Tutup dulu jendela Aorta yang lama, supaya riwayat proyek ini bisa dipindahkan." }
+    }
+    carry_repo(repo)?
+}
+
+/// Inti pemindahan, tanpa memeriksa apakah program lama masih terbuka.
+pub fn carry_repo(repo: str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
+    let fresh = std.path.join(repo, ".crossmatch")
+    let mark = std.path.join(repo, MARK)
+    if !std.sys.Fs.exists(fresh)? {
+        let old = std.path.join(repo, ".aorta")
+        if !std.sys.Fs.exists(old)? { return }
+        if used(old)? { fail GitError { message: "Masih ada program yang bekerja di dalam $old. Hentikan dulu, lalu coba lagi." } }
+        std.sys.write_text(std.path.join(old, "pindah"), "mulai")?
+        std.sys.Fs.rename(old, fresh)?
+    }
+    if (std.sys.Fs.read_text(mark) ?? "") != "mulai" { return }
+    let trees = std.path.join(fresh, "worktrees")
+    if std.sys.Fs.exists(trees)? {
+        for entry in std.sys.Fs.list(trees)? {
+            let name = entry.name
+            if !valid_task(name) { continue }
+            let _ = git(repo, ["worktree", "repair", std.path.join(trees, name)])?
+            if !git(repo, ["for-each-ref", "refs/heads/aorta/$name"])?.is_empty() { let _ = git(repo, ["branch", "-m", "aorta/$name", task_branch(name)])? }
+        }
+    }
+    std.sys.write_text(mark, "selesai")?
+}
+
+/// Memindahkan folder data lama di `home`: daftar proyek, pilihan model, huruf, dan chat biasa.
+pub fn adopt_data(home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let old = std.path.join(home, ".local/share/aorta")
+    if std.sys.Fs.exists(old)? && !std.sys.Fs.exists(data_dir(home))? { std.sys.Fs.rename(old, data_dir(home))? }
+}
+
+/// Program dengan nama lama masih berjalan.
+priv fn old_running() -> bool needs { std.sys.Process } fails { std.sys.IoError } { answers(["sh", "-c", "pgrep -u \"$$(id -u)\" '^aorta' > /dev/null"])? }
+
+/// Ada proses yang folder kerjanya di dalam `dir`.
+priv fn used(dir: str) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    answers(["sh", "-c", "for c in /proc/[0-9]*/cwd; do case \"$$(readlink \"$$c\" 2> /dev/null)/\" in \"$$1\"/*) exit 0;; esac; done; exit 1", "cek", dir.clone()])?
+}
+
+priv fn answers(args: Vec<str>) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.argv_command(args)
+    cmd.stdout = .Capture
+    cmd.stderr = .Capture
+    std.sys.Process.run_status(cmd)?.status == (std.sys.Exit.Code { code: 0 })
+}

@@ -1,6 +1,6 @@
 /// Model dan sisa pemakaian tiap agent, hanya dari perintah resmi CLI-nya. Yang tidak bisa dibaca
 /// ditampilkan sebagai masalah, bukan diperkirakan.
-namespace aorta
+namespace crossmatch
 
 /// Model yang bisa dipilih; `id` kosong berarti bawaan CLI.
 @derive(Eq)
@@ -31,7 +31,7 @@ pub struct Crew {
     checked: bool,
 }
 
-/// Berkas pilihan model di folder data Aorta.
+/// Berkas pilihan model di folder data Crossmatch.
 priv fn models_path(data: str) -> str { std.path.join(data, "model") }
 
 /// Semua agent dengan model yang terakhir dipilih.
@@ -119,7 +119,7 @@ priv fn output_from(args: Vec<str>, cwd: str, cancelled: || -> bool) -> str need
 }
 
 /// Permintaan ke server resmi Codex, satu JSON per baris.
-priv const CODEX_ASKS: str = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"aorta\",\"title\":\"Aorta\",\"version\":\"0.1.0\"}}}\n{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"model/list\",\"params\":{}}\n{\"id\":3,\"method\":\"account/rateLimits/read\"}\n"
+priv const CODEX_ASKS: str = "{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"crossmatch\",\"title\":\"Crossmatch\",\"version\":\"0.1.0\"}}}\n{\"method\":\"initialized\"}\n{\"id\":2,\"method\":\"model/list\",\"params\":{}}\n{\"id\":3,\"method\":\"account/rateLimits/read\"}\n"
 
 /// Menjalankan `codex app-server` sampai kedua jawabannya datang. Servernya berhenti begitu stdin
 /// ditutup, jadi stdin dibiarkan terbuka.
@@ -156,7 +156,7 @@ priv fn answered(text: str, id: i64) -> bool {
 /// Isi teks `key` di objek JSON `text`, atau kosong.
 priv fn json_text(text: str, key: str) -> str {
     let raw = std.bytes.of_str(text)
-    try { std.json.Cursor.new(raw.view_of()).str_or(key, "")? } catch { std.json.Bad { .. } => "" }
+    std.json.Cursor.new(raw.view_of()).str_or(key, "") ?? ""
 }
 
 /// Batas dari `claude -p /usage`, misalnya "Current session: 23% used · ... · resets Jan 5, 2027,
@@ -236,7 +236,8 @@ priv fn read_agy(text: str, zone: i64) -> Vec<Limit> fails { std.json.Bad } {
             let used = std.num.max(0, std.num.min(100, 100 - (left * 100.0 + 0.5).to_i64()))
             let label = match b.str_or("window", "")? { "5h" => "5 jam", "weekly" => "Minggu ini", other => printable(other) }
             let at = b.str_or("reset_time", "")?
-            let resets = try { date_text(std.time.parse_rfc3339(at)?.ns / 1_000_000_000, zone) } catch { std.Malformed { .. } => "" }
+            let when = std.time.parse_rfc3339(at) catch { std.Malformed { .. } => std.time.Timestamp { ns: 0 } }
+            let resets = if when.ns > 0 { date_text(when.ns / 1_000_000_000, zone) } else { "" }
             out.push(Limit { group: group.clone(), label, used, resets })
         }
     }

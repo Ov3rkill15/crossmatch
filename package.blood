@@ -1,9 +1,9 @@
 Package {
-    name: "aorta"
+    name: "crossmatch"
     version: "0.1.0"
-    entry: "aorta.main"
+    entry: "crossmatch.main"
     ffi: Ffi {
-        symbols: ["aorta_frame_*"]
+        symbols: ["crossmatch_frame_*"]
         linux: Link { c_sources: ["native/bingkai.c"], c_flags: ["-std=c23"], libs: ["xcb"] }
     }
     deps: [

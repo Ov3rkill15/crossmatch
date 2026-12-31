@@ -1,4 +1,4 @@
-namespace aorta
+namespace crossmatch
 
 /// Compiler palsu: menolak jika ada berkas berisi "rusak", atau jika `a.txt` memakai fungsi yang
 /// namanya sudah diganti di `b.txt`.
@@ -15,9 +15,9 @@ priv fn put(repo: str, task: str, file: str, text: str) needs { std.sys.Fs } fai
 
 test "dua chat yang lolos sendiri tetapi gabungannya ditolak dilaporkan" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
-        let bin = std.r#test.TempDir.with_prefix("aorta-bin")?
+        let bin = std.r#test.TempDir.with_prefix("crossmatch-bin")?
         defer bin.close_quiet()
         let repo = tmp.path()
         test_repo(repo)?
@@ -40,7 +40,7 @@ test "dua chat yang lolos sendiri tetapi gabungannya ditolak dilaporkan" {
         assert notice_text(fit, "satu").contains("+nama-baru")
         // Indeks dan branch milik agent tidak berubah.
         assert git(worktree_path(repo, "satu"), ["diff", "--cached", "--name-only"])? == ""
-        assert git(repo, ["rev-parse", "aorta/satu"])? == git(repo, ["rev-parse", "HEAD"])?
+        assert git(repo, ["rev-parse", "crossmatch/satu"])? == git(repo, ["rev-parse", "HEAD"])?
 
         // Pekerjaan setengah jadi bukan ketidakcocokan.
         put(repo, "satu", "a.txt", "rusak\n")?
@@ -68,7 +68,7 @@ test "dua chat yang lolos sendiri tetapi gabungannya ditolak dilaporkan" {
 
 test "baris yang sama terlihat tanpa compiler" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
         let repo = tmp.path()
         test_repo(repo)?
@@ -84,14 +84,14 @@ test "baris yang sama terlihat tanpa compiler" {
 
 test "agent membaca ketidakcocokan lewat perintah blood-nya" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
         let env = queue_env(tmp.path(), picky_blood(tmp.path())?)?
         let note = std.path.join(tmp.path(), "pesan")
-        std.sys.write_text(note, "Aorta: pemeriksaan kecocokan\n")?
-        env.push("AORTA_NOTICE=$note")
+        std.sys.write_text(note, "Crossmatch: pemeriksaan kecocokan\n")?
+        env.push("CROSSMATCH_NOTICE=$note")
         let cmd = sh("cd ${tmp.path()} && touch a.txt b.txt && blood check")
         cmd.env = .Some(env)
-        assert run_agent(cmd, 10_000_000_000, { => false })?.stderr == "Aorta: pemeriksaan kecocokan\n"
+        assert run_agent(cmd, 10_000_000_000, { => false })?.stderr == "Crossmatch: pemeriksaan kecocokan\n"
     }
 }

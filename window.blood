@@ -1,6 +1,6 @@
-/// Jendela Aorta: chat bersama beberapa agent, memori, dan persetujuan penggabungan.
+/// Jendela Crossmatch: chat bersama beberapa agent, memori, dan persetujuan penggabungan.
 /// Gambarnya ada di `view.blood`.
-namespace aorta
+namespace crossmatch
 
 /// Yang terjadi di jendela.
 @derive(Eq)
@@ -78,7 +78,7 @@ pub struct Pane {
     older: bool,
     map: MapView,
     board: Board,
-    /// Aorta menggambar bingkainya sendiri.
+    /// Crossmatch menggambar bingkainya sendiri.
     framed: bool,
     maximized: bool,
     faces: Faces,
@@ -338,7 +338,7 @@ priv fn pick(mut s: Pane, index: u64) -> Vec<Todo> {
 }
 
 /// Membuka jendela untuk `repo` sampai ditutup dan mengembalikan kode keluarnya. `data` adalah
-/// folder data Aorta.
+/// folder data Crossmatch.
 pub fn run_desk(data: str, repo: str) -> u8 needs { ui.WindowHost, Frame, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
     // Lingkungan hanya bisa dibaca di sini, bukan di pekerja.
     let queue = agent_queue()?
@@ -374,7 +374,7 @@ pub fn run_desk(data: str, repo: str) -> u8 needs { ui.WindowHost, Frame, std.sy
 priv const POLL_MS: u64 = 200
 priv const BUSY_POLL_MS: u64 = 120
 
-/// Berkas huruf biasa, tebal, dan kode di folder `font` milik Aorta.
+/// Berkas huruf biasa, tebal, dan kode di folder `font` milik Crossmatch.
 priv const FONTS: [str; 3] = ["HankenGrotesk.ttf", "HankenGrotesk-SemiBold.ttf", "JetBrainsMono.ttf"]
 
 /// Menampilkan jendela sampai ditutup atau ada sinyal berhenti, misalnya Ctrl-C di terminal.
@@ -424,7 +424,7 @@ priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: s
             pane.now = wall
             r.invalidate_all()
         }
-        let more = r.next(mut pane, { s, mut sh => sh.window_with(ui.app.MAIN, if s.board.plain { "Aorta - chat biasa" } else { "Aorta - ${repo_name(s.board.repo)}" }, window_spec(!framed || opened)) }, { _w, s, mut v => draw_pane(s, mut v) }, { mut s, move act, mut cmds =>
+        let more = r.next(mut pane, { s, mut sh => sh.window_with(ui.app.MAIN, if s.board.plain { "Crossmatch - chat biasa" } else { "Crossmatch - ${repo_name(s.board.repo)}" }, window_spec(!framed || opened)) }, { _w, s, mut v => draw_pane(s, mut v) }, { mut s, move act, mut cmds =>
             for t in react(mut s, move act) { plan(mut cmds, t, mut todo) }
         })
         if !opened && !r.is_open(ui.app.MAIN) { return if more { 2 } else { 0 } }

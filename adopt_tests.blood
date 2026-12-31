@@ -1,0 +1,48 @@
+namespace crossmatch
+
+test "riwayat, memori, dan worktree dari nama lama tetap ada" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
+        defer tmp.close_quiet()
+        let repo = tmp.path()
+        test_repo(repo)?
+        let old = std.path.join(repo, ".aorta")
+        std.sys.Fs.make_dir_all(old)?
+        std.sys.write_text(std.path.join(old, ".gitignore"), "*\n")?
+        std.sys.write_text(std.path.join(old, "riwayat.db"), "isi lama")?
+        for t in ["satu", "dua"] { let _ = git(repo, ["worktree", "add", "--quiet", "-b", "aorta/$t", std.path.join(old, "worktrees/$t")])? }
+        std.sys.write_text(std.path.join(old, "worktrees/satu/a.txt"), "belum di-commit\n")?
+        carry_repo(repo)?
+        assert !std.sys.Fs.exists(old)?
+        assert std.sys.Fs.read_text(std.path.join(repo, ".crossmatch/riwayat.db"))? == "isi lama"
+        for t in ["satu", "dua"] {
+            let tree = open_worktree(repo, t)?
+            assert git(tree.path, ["branch", "--show-current"])?.trim() == "crossmatch/$t"
+        }
+        assert worktree_diff(open_worktree(repo, "satu")?)?.contains("+belum di-commit")
+        assert git(repo, ["branch", "--list", "aorta/*"])? == "" && git(repo, ["worktree", "prune", "--dry-run", "--verbose"])? == ""
+        assert git(repo, ["status", "--porcelain"])? == ""
+
+        // Pemindahan yang terputus setelah folder berganti nama dilanjutkan.
+        let _ = git(repo, ["branch", "-m", "crossmatch/dua", "aorta/dua"])?
+        std.sys.write_text(std.path.join(repo, ".crossmatch/pindah"), "mulai")?
+        carry_repo(repo)?
+        assert git(worktree_path(repo, "dua"), ["branch", "--show-current"])?.trim() == "crossmatch/dua"
+        // Yang sudah pindah tidak diapa-apakan.
+        carry_repo(repo)?
+        assert std.sys.Fs.read_text(std.path.join(repo, ".crossmatch/riwayat.db"))? == "isi lama"
+    }
+}
+
+test "folder data lama dipindahkan sekali" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
+        defer tmp.close_quiet()
+        let home = tmp.path()
+        std.sys.Fs.make_dir_all(std.path.join(home, ".local/share/aorta"))?
+        std.sys.write_text(std.path.join(home, ".local/share/aorta/proyek"), "/a\n")?
+        adopt_data(home)?
+        adopt_data(home)?
+        assert std.sys.Fs.read_text(projects_path(data_dir(home)))? == "/a\n"
+    }
+}

@@ -1,16 +1,16 @@
 /// Antrean compiler: agent menemukan pembungkus `blood` lebih dulu di PATH, dan pembungkus itu
 /// menunggu giliran lewat `flock` sebelum menjalankan compiler asli. Kernel melepas kuncinya saat
 /// proses berakhir, termasuk saat dihentikan paksa.
-namespace aorta
+namespace crossmatch
 
 /// Compiler yang dipanggil dari dalam compiler (misalnya oleh tes) sudah memegang giliran, jadi
-/// tidak boleh mengantre lagi. `AORTA_NOTICE` berisi pesan untuk agent yang memanggilnya.
+/// tidak boleh mengantre lagi. `CROSSMATCH_NOTICE` berisi pesan untuk agent yang memanggilnya.
 priv const SHIM: str = """
 #!/bin/sh
-if [ -n "$$AORTA_QUEUE_HELD" ]; then exec "$$AORTA_BLOOD" "$$@"; fi
-export AORTA_QUEUE_HELD=1
-if [ -s "$$AORTA_NOTICE" ]; then cat "$$AORTA_NOTICE" >&2; fi
-exec flock --close "$$AORTA_LOCK" "$$AORTA_BLOOD" "$$@"
+if [ -n "$$CROSSMATCH_QUEUE_HELD" ]; then exec "$$CROSSMATCH_BLOOD" "$$@"; fi
+export CROSSMATCH_QUEUE_HELD=1
+if [ -s "$$CROSSMATCH_NOTICE" ]; then cat "$$CROSSMATCH_NOTICE" >&2; fi
+exec flock --close "$$CROSSMATCH_LOCK" "$$CROSSMATCH_BLOOD" "$$@"
 """
 
 /// Lingkungan `KEY=VALUE` untuk agent dengan antrean aktif, dengan berkas antrean di `dir`.
@@ -20,7 +20,7 @@ pub fn queue_env(dir: str, real: str) -> Vec<str> needs { std.sys.Env, std.sys.F
     let shim = std.path.join(bin, "blood")
     let lock = std.path.join(dir, "compiler.lock")
     std.sys.Fs.make_dir_all(bin)?
-    // Ditulis ke berkas lain lalu dipindah, supaya agent dari Aorta lain tidak membaca separuh isi.
+    // Ditulis ke berkas lain lalu dipindah, supaya agent dari Crossmatch lain tidak membaca separuh isi.
     let fresh = "$shim.${std.sys.Process.pid()}"
     std.sys.write_text(fresh, SHIM.trim_start())?
     let chmod = std.sys.Process.run_status(std.sys.argv_command(["chmod", "755", fresh.clone()]))?
@@ -32,27 +32,27 @@ pub fn queue_env(dir: str, real: str) -> Vec<str> needs { std.sys.Env, std.sys.F
     for (key, value) in std.sys.Env.vars() {
         if key == "PATH" {
             path = value.clone()
-        } else if !key.starts_with("AORTA_") {
+        } else if !key.starts_with("CROSSMATCH_") {
             env.push("$key=$value")
         }
     }
     env.push("PATH=$bin:$path")
-    env.push("AORTA_BLOOD=$real")
-    env.push("AORTA_LOCK=$lock")
+    env.push("CROSSMATCH_BLOOD=$real")
+    env.push("CROSSMATCH_LOCK=$lock")
     env
 }
 
-/// Path compiler Blood asli, atau `.None` jika tidak terpasang. Aorta yang dijalankan oleh agent
-/// melihat pembungkus di PATH, jadi path dari Aorta induknya didahulukan.
+/// Path compiler Blood asli, atau `.None` jika tidak terpasang. Crossmatch yang dijalankan oleh agent
+/// melihat pembungkus di PATH, jadi path dari Crossmatch induknya didahulukan.
 pub fn find_blood() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
-    if std.sys.Env.var_non_empty("AORTA_BLOOD") is .Some(real) { return .Some(real) }
+    if std.sys.Env.var_non_empty("CROSSMATCH_BLOOD") is .Some(real) { return .Some(real) }
     std.sys.which("blood", .BinaryOnly)
 }
 
 /// Folder antrean milik pengguna ini. Satu untuk semua repo, karena RAM juga dipakai bersama.
 pub fn queue_dir() -> Option<str> needs { std.sys.Env } {
     let .Some(home) = std.sys.Env.var("HOME") else { return .None }
-    .Some(std.path.join(home, ".cache/aorta"))
+    .Some(std.path.join(home, ".cache/crossmatch"))
 }
 
 /// Apakah shell login, yang dipakai sebagian CLI, tetap menemukan pembungkus di `dir`. Berkas

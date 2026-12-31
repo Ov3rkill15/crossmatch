@@ -1,5 +1,5 @@
 /// Kotak pesan beberapa baris: isi, kursor, dan riwayat urungnya.
-namespace aorta
+namespace crossmatch
 
 /// Perubahan di kotak pesan.
 @derive(Eq)

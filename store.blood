@@ -1,5 +1,5 @@
-/// Riwayat tugas di SQLite (`<repo>/.aorta/riwayat.db`).
-namespace aorta
+/// Riwayat tugas di SQLite (`<repo>/.crossmatch/riwayat.db`).
+namespace crossmatch
 
 /// Satu baris riwayat.
 @derive(sql.Row, Eq, Show)

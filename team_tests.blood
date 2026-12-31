@@ -1,4 +1,4 @@
-namespace aorta
+namespace crossmatch
 
 test "semua perintah berjalan bersamaan dan hasilnya tetap berurutan" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
@@ -16,7 +16,7 @@ test "semua perintah berjalan bersamaan dan hasilnya tetap berurutan" {
 
 test "satu perintah gagal tidak menghentikan yang lain" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let runs = run_all([std.sys.command("aorta-tidak-ada"), sh("echo ok")], 10_000_000_000)?
+        let runs = run_all([std.sys.command("crossmatch-tidak-ada"), sh("echo ok")], 10_000_000_000)?
         assert runs[0].is_err()
         assert runs[1].is_ok()
     }
@@ -24,7 +24,7 @@ test "satu perintah gagal tidak menghentikan yang lain" {
 
 test "sinyal menghentikan semua agent" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        // Anak ini mengirim SIGINT ke Aorta (induknya), seperti Ctrl-C.
+        // Anak ini mengirim SIGINT ke Crossmatch (induknya), seperti Ctrl-C.
         let runs = run_all([sh("sleep 0.5; kill -INT $$PPID; sleep 60"), sh("sleep 60")], 20_000_000_000)?
         for r in runs {
             let .Ok(run) = r else { assert false; return }
@@ -36,7 +36,7 @@ test "sinyal menghentikan semua agent" {
 
 test "kegagalan membuat satu worktree membatalkan semuanya" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
         let repo = tmp.path()
         test_repo(repo)?
@@ -51,7 +51,7 @@ test "kegagalan membuat satu worktree membatalkan semuanya" {
             _ => ?,
         }
         assert refused
-        assert git(repo, ["branch", "--list", "aorta/*"])? == ""
+        assert git(repo, ["branch", "--list", "crossmatch/*"])? == ""
         assert !std.sys.Fs.exists(worktree_path(repo, "satu"))?
     }
 }

@@ -1,4 +1,4 @@
-namespace aorta
+namespace crossmatch
 
 /// Worktree `task` dengan `a.txt` berisi `text`, sudah di-commit.
 fn finished_task(repo: str, task: str, text: str) -> (Worktree, str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
@@ -19,7 +19,7 @@ fn answer_with(repo: str, tree: Worktree, commit: str, answer: str, tty: bool) -
 
 test "tanpa jawaban yang tepat di terminal tidak ada persetujuan" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
         let repo = tmp.path()
         test_repo(repo)?
@@ -33,7 +33,7 @@ test "tanpa jawaban yang tepat di terminal tidak ada persetujuan" {
 
 test "hanya commit yang disetujui yang digabung" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
         let repo = tmp.path()
         test_repo(repo)?
@@ -49,7 +49,7 @@ test "hanya commit yang disetujui yang digabung" {
 
 test "bentrok dibatalkan tanpa mengubah folder utama" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
         let repo = tmp.path()
         test_repo(repo)?
@@ -67,7 +67,7 @@ test "bentrok dibatalkan tanpa mengubah folder utama" {
 
 test "folder utama yang kotor menolak penggabungan" {
     provide { std.sys.Host } {
-        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
         let repo = tmp.path()
         test_repo(repo)?

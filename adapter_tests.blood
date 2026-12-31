@@ -1,4 +1,4 @@
-namespace aorta
+namespace crossmatch
 
 fn sh(script: str) -> std.sys.Command {
     let cmd = std.sys.command("/bin/sh")
@@ -93,7 +93,7 @@ test "proses yang menutup stdout tetapi tidak selesai tetap dihentikan" {
 test "program yang tidak ada gagal dengan NotFound" {
     provide { std.sys.Host } {
         let kind: Option<std.sys.IoKind> = try {
-            let _ = run_agent(std.sys.command("aorta-tidak-ada"), 1_000_000_000, { => false })?
+            let _ = run_agent(std.sys.command("crossmatch-tidak-ada"), 1_000_000_000, { => false })?
             .None
         } catch {
             std.sys.IoError { kind, .. } => .Some(kind),

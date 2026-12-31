@@ -1,11 +1,11 @@
-/// Proyek yang dibuka jendela saat Aorta dijalankan dari pintasan, tanpa folder kerja.
-namespace aorta
+/// Proyek yang dibuka jendela saat Crossmatch dijalankan dari pintasan, tanpa folder kerja.
+namespace crossmatch
 
 /// Proyek yang diingat, dari yang terakhir dibuka.
 priv const REMEMBERED: u64 = 8
 
-/// Folder data Aorta di `home`.
-pub fn data_dir(home: str) -> str { std.path.join(home, ".local/share/aorta") }
+/// Folder data Crossmatch di `home`.
+pub fn data_dir(home: str) -> str { std.path.join(home, ".local/share/crossmatch") }
 
 priv const POWERSHELL: str = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 
@@ -36,8 +36,8 @@ priv const PICK_NS: u64 = 30 * 60 * 1_000_000_000
 /// Meminta folder proyek lewat dialog Windows sampai yang dipilih adalah repo Git. `.None` berarti
 /// dibatalkan, oleh pengguna atau `cancelled`.
 pub fn pick_project(cancelled: || -> bool) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, GitError } {
-    if !std.sys.Fs.exists(POWERSHELL)? { fail GitError { message: "dialog folder hanya ada di WSL; jalankan `aorta gui` di dalam folder proyek" } }
-    let title = "Pilih folder proyek untuk Aorta"
+    if !std.sys.Fs.exists(POWERSHELL)? { fail GitError { message: "dialog folder hanya ada di WSL; jalankan `crossmatch gui` di dalam folder proyek" } }
+    let title = "Pilih folder proyek untuk Crossmatch"
     loop {
         let shown = run_agent(std.sys.argv_command([POWERSHELL, "-NoProfile", "-STA", "-Command", PICKER, title.clone()]), PICK_NS, { => cancelled() })?
         if shown.end is .Cancelled | .TimedOut { return .None }
@@ -48,11 +48,11 @@ pub fn pick_project(cancelled: || -> bool) -> Option<str> needs { std.sys.Proces
             std.sys.Nonzero { .. } => fail GitError { message: "folder itu tidak bisa dibuka dari WSL" }
             _ => ?
         }
-        let root = try { git(path.stdout.trim(), ["rev-parse", "--show-toplevel"])?.trim().clone() } catch {
-            GitError { .. } => ""
+        let root = try { Option.Some(git(path.stdout.trim(), ["rev-parse", "--show-toplevel"])?.trim().clone()) } catch {
+            GitError { .. } => Option<str>.None
             _ => ?
         }
-        if !root.is_empty() { return .Some(root) }
+        if root is .Some(r) { return .Some(r) }
         title = "Folder tadi belum memakai Git. Pilih folder proyek yang sudah memakai Git."
     }
 }
@@ -60,7 +60,9 @@ pub fn pick_project(cancelled: || -> bool) -> Option<str> needs { std.sys.Proces
 /// Membuka jendela untuk `start`, atau untuk proyek terakhir jika kosong. Tanpa proyek sama sekali,
 /// jendela dimulai dari chat biasa.
 pub fn run_gui(start: Option<str>) -> u8 needs { ui.WindowHost, Frame, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError } {
-    let data = data_dir(std.sys.Env.var_non_empty("HOME") ?? ".")
+    let home = std.sys.Env.var_non_empty("HOME") ?? "."
+    adopt_data(home)?
+    let data = data_dir(home)
     let known = recent_projects(projects_path(data))
     let repo = match start {
         .Some(r) => r.clone(),
