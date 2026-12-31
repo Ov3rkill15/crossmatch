@@ -22,14 +22,22 @@ priv fn gone(pid: u64) -> bool needs { std.sys.Process, std.sys.Clock } {
     false
 }
 
-test "tiap agent memakai mode non-interaktif dan prompt tetap satu argumen" {
+test "perintah tiap agent menjaga prompt tetap satu argumen" {
     let prompt = "satu; rm -rf \"dua\""
-    let claude = agent_command(.Claude, prompt, "/w")
-    assert claude.program == "claude" && claude.args == ["-p", prompt.clone()] && claude.cwd == "/w"
-    let codex = agent_command(.Codex, prompt, "")
-    assert codex.program == "codex" && codex.args == ["exec", prompt.clone()]
-    let agy = agent_command(.Antigravity, prompt, "")
-    assert agy.program == "agy" && agy.args == ["-p", prompt.clone()]
+    let .Some(claude) = agent_command(.Claude, .Read, prompt, "/w") else { assert false; return }
+    assert claude.program == "claude" && claude.cwd == "/w"
+    assert claude.args == ["-p", prompt.clone()]
+    let .Some(codex) = agent_command(.Codex, .Read, prompt, "") else { assert false; return }
+    assert codex.args == ["exec", "--color", "never", "--sandbox", "read-only", "--", prompt.clone()]
+    let .Some(agy) = agent_command(.Antigravity, .Read, prompt, "") else { assert false; return }
+    assert agy.args == ["--no-server", "-p", prompt.clone()]
+}
+
+test "akses ubah memakai sandbox dan hanya untuk agent yang diizinkan" {
+    let .Some(codex) = agent_command(.Codex, .Edit, "x", "") else { assert false; return }
+    assert codex.args.contains("workspace-write")
+    assert agent_command(.Claude, .Edit, "x", "") is .None
+    assert agent_command(.Antigravity, .Edit, "x", "") is .None
 }
 
 test "nama agent yang tidak dikenal ditolak" {

@@ -1,0 +1,83 @@
+/// Satu git worktree dan branch untuk tiap tugas, di `<repo>/.aorta/worktrees/<tugas>`.
+namespace aorta
+
+/// Git menolak perintah; `message` adalah pesannya.
+@derive(Eq)
+pub struct GitError {
+    message: str,
+}
+
+/// Worktree sebuah tugas dan commit tempat branch-nya dimulai.
+@derive(Eq)
+pub struct Worktree {
+    path: str,
+    branch: str,
+    base: str,
+}
+
+/// Apakah `task` aman dipakai sebagai nama folder dan branch: 1 sampai 40 huruf kecil, angka, atau
+/// `-`, dan tidak diawali `-`.
+pub fn valid_task(task: str) -> bool {
+    if task.is_empty() || task.len() > 40 || task.starts_with("-") { return false }
+    for i in 0..task.len() {
+        let b = task.byte(i)
+        if !((b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-') { return false }
+    }
+    true
+}
+
+/// Folder worktree `task` di `repo`.
+pub fn worktree_path(repo: str, task: str) -> str { std.path.join(repo, ".aorta/worktrees/$task") }
+
+/// Branch milik `task`.
+pub fn task_branch(task: str) -> str { "aorta/$task" }
+
+/// Menjalankan git di `dir` dan mengembalikan stdout-nya.
+pub fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, GitError } {
+    let cmd = std.sys.command("git")
+    std.sys.arg(mut cmd, "-C")
+    std.sys.arg(mut cmd, dir)
+    for a in args { std.sys.arg(mut cmd, a) }
+    let out = std.sys.Process.run_status(cmd)?
+    if out.status != (std.sys.Exit.Code { code: 0 }) { fail GitError { message: out.stderr.trim() } }
+    out.stdout
+}
+
+/// Membuat worktree baru untuk `task` dari commit HEAD `repo`. Gagal jika tugas itu sudah ada.
+pub fn create_worktree(repo: str, task: str) -> Worktree needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
+    if !valid_task(task) { fail GitError { message: "nama tugas tidak valid: $task" } }
+    let base = git(repo, ["rev-parse", "--verify", "HEAD"])?.trim()
+    std.sys.Fs.make_dir_all(std.path.join(repo, ".aorta"))?
+    std.sys.write_text(std.path.join(repo, ".aorta/.gitignore"), "*\n")?
+    let path = worktree_path(repo, task)
+    let branch = task_branch(task)
+    let _ = git(repo, ["worktree", "add", "--quiet", "-b", branch.clone(), path.clone(), base.clone()])?
+    Worktree { path, branch, base }
+}
+
+/// Semua perubahan `tree` sejak `base`: yang sudah di-commit, belum di-commit, dan file baru.
+pub fn worktree_diff(tree: Worktree) -> str needs { std.sys.Process } fails { std.sys.IoError, GitError } {
+    let _ = git(tree.path, ["add", "--all"])?
+    git(tree.path, ["diff", "--cached", "--no-ext-diff", "--no-textconv", "--no-color", tree.base.clone()])?
+}
+
+/// Worktree `task` yang sudah ada; `base` adalah commit terakhir yang sama dengan HEAD `repo`.
+pub fn open_worktree(repo: str, task: str) -> Worktree needs { std.sys.Process } fails { std.sys.IoError, GitError } {
+    if !valid_task(task) { fail GitError { message: "nama tugas tidak valid: $task" } }
+    let branch = task_branch(task)
+    let base = git(repo, ["merge-base", "HEAD", branch.clone()])?.trim()
+    Worktree { path: worktree_path(repo, task), branch, base }
+}
+
+/// `text` tanpa karakter kontrol selain tab dan baris baru, dan tanpa pembalik arah teks, agar
+/// keluaran agent tidak bisa mengendalikan terminal atau menyamarkan isi diff.
+pub fn printable(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        let code: u32 = c
+        let control = (code < 32 && code != 9 && code != 10) || (code >= 127 && code < 160)
+        let bidi = (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)
+        if !control && !bidi { std.text.push_char(mut out, c) }
+    }
+    out
+}

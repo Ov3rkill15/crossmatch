@@ -1,0 +1,59 @@
+namespace aorta
+
+/// Repositori git baru di `dir` dengan satu commit berisi `a.txt`.
+fn test_repo(dir: str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
+    let _ = git(dir, ["init", "--quiet", "-b", "main"])?
+    let _ = git(dir, ["config", "user.name", "Tes"])?
+    let _ = git(dir, ["config", "user.email", "tes@example.invalid"])?
+    std.sys.write_text(std.path.join(dir, "a.txt"), "satu\n")?
+    let _ = git(dir, ["add", "a.txt"])?
+    let _ = git(dir, ["commit", "--quiet", "-m", "awal"])?
+}
+
+test "nama tugas yang berbahaya ditolak" {
+    assert valid_task("fitur-1")
+    for bad in ["", "-b", "../x", "a/b", "A", "a b", "a..b"] { assert !valid_task(bad) }
+}
+
+test "diff memuat file baru, perubahan, dan commit agent tanpa menyentuh main" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let repo = tmp.path()
+        test_repo(repo)?
+        let head = git(repo, ["rev-parse", "main"])?
+        let tree = create_worktree(repo, "tugas")?
+        std.sys.write_text(std.path.join(tree.path, "a.txt"), "dua\n")?
+        let _ = git(tree.path, ["commit", "--quiet", "-am", "oleh agent"])?
+        std.sys.write_text(std.path.join(tree.path, "baru.txt"), "tiga\n")?
+        let diff = worktree_diff(tree)?
+        assert diff.contains("+dua")
+        assert diff.contains("+tiga")
+        assert open_worktree(repo, "tugas")? == tree
+        assert git(repo, ["rev-parse", "main"])? == head
+        assert git(repo, ["status", "--porcelain"])? == ""
+        assert std.sys.Fs.read_text(std.path.join(repo, "a.txt"))? == "satu\n"
+    }
+}
+
+test "tugas yang sama tidak bisa dibuat dua kali" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let repo = tmp.path()
+        test_repo(repo)?
+        let _ = create_worktree(repo, "tugas")?
+        let refused = try {
+            let _ = create_worktree(repo, "tugas")?
+            false
+        } catch {
+            GitError { .. } => true,
+            _ => ?,
+        }
+        assert refused
+    }
+}
+
+test "karakter kontrol terminal dibuang" {
+    assert printable("a\u{1b}[2Jb\tc\né\u{9b}x\r") == "a[2Jb\tc\néx"
+}

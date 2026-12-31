@@ -1,6 +1,6 @@
 # Aorta
 
-Orkestrator untuk Claude Code, Codex, dan Antigravity CLI, ditulis dengan [Blood](https://github.com/anomalyco/blood). Masih tahap uji kelayakan; rencananya ada di [PLAN.md](PLAN.md).
+Orkestrator untuk Claude Code, Codex, dan Antigravity CLI, ditulis dengan [Blood](https://github.com/anomalyco/blood). Masih dalam pengembangan; rencananya di [PLAN.md](PLAN.md).
 
 ## Lingkungan
 
@@ -14,7 +14,13 @@ Orkestrator untuk Claude Code, Codex, dan Antigravity CLI, ditulis dengan [Blood
 blood check
 blood test
 blood build
-./aorta claude 60 "Balas dengan satu kata: halo"
+./aorta ask claude 60 "Jelaskan repo ini"
+./aorta run codex perbaiki-login 600 "Perbaiki bug login"
+./aorta diff perbaiki-login
 ```
 
-Argumennya: nama agent (`claude`, `codex`, atau `agy`), batas waktu dalam detik, lalu prompt. Jika batas waktu habis, Aorta menghentikan CLI beserta semua proses anaknya dan keluar dengan kode 124.
+- `ask` menjalankan agent (`claude`, `codex`, atau `agy`) dalam mode baca.
+- `run` membuat worktree dan branch `aorta/TUGAS` dari commit terakhir, menjalankan agent di sana, lalu menampilkan perubahannya. Branch utama tidak disentuh. Saat ini hanya `codex` yang boleh mengubah file.
+- `diff` menampilkan lagi perubahan sebuah tugas.
+
+Angka setelah nama adalah batas waktu dalam detik. Jika habis, Aorta menghentikan CLI beserta semua proses anaknya dan keluar dengan kode 124. Worktree disimpan di `.aorta/`, yang diabaikan git. Worktree memisahkan file, tetapi bukan sandbox.

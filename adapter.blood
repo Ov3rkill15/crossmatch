@@ -29,22 +29,29 @@ pub fn parse_agent(name: str) -> Option<Agent> {
     }
 }
 
-/// Perintah non-interaktif `agent` untuk `prompt`, dijalankan di `cwd`. Persetujuan dan sandbox
-/// bawaan CLI tidak diubah.
-pub fn agent_command(agent: Agent, prompt: str, cwd: str) -> std.sys.Command {
-    let cmd = std.sys.command(match agent {
-        .Claude => "claude",
-        .Codex => "codex",
-        .Antigravity => "agy",
-    })
-    std.sys.arg(mut cmd, match agent {
-        .Claude => "-p",
-        .Codex => "exec",
-        .Antigravity => "-p",
-    })
-    std.sys.arg(mut cmd, prompt)
+/// Yang boleh dilakukan agent.
+@derive(Eq, Copy)
+pub enum Access {
+    /// Hanya membaca dan menjawab.
+    Read,
+    /// Mengubah file di folder kerjanya, dengan sandbox bawaan CLI tetap aktif.
+    Edit,
+}
+
+/// Perintah non-interaktif `agent` untuk `prompt`, dijalankan di `cwd`. `.None` jika Aorta belum
+/// mengizinkan akses itu untuk agent tersebut.
+pub fn agent_command(agent: Agent, access: Access, prompt: str, cwd: str) -> Option<std.sys.Command> {
+    if access == .Edit && agent != .Codex { return .None }
+    let args: Vec<str> = match agent {
+        .Claude => ["claude", "-p", prompt.clone()],
+        .Codex => ["codex", "exec", "--color", "never", "--sandbox", if access == .Edit { "workspace-write" } else { "read-only" }, "--", prompt.clone()],
+        // Tanpa `--no-server`, agy bisa menyerahkan kerja ke server bersama yang tidak ikut
+        // berhenti saat proses ini dihentikan.
+        .Antigravity => ["agy", "--no-server", "-p", prompt.clone()],
+    }
+    let cmd = std.sys.argv_command(args)
     cmd.cwd = cwd.clone()
-    cmd
+    .Some(cmd)
 }
 
 /// Menjalankan `cmd` tanpa stdin dan membaca stdout-nya sampai selesai. Jika `limit_ns` habis lebih
