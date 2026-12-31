@@ -1,0 +1,96 @@
+namespace aorta
+
+/// Compiler palsu di `dir` yang mencatat kapan mulai dan selesai ke `log`.
+fn fake_blood(dir: str, log: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let path = std.path.join(dir, "blood-asli")
+    std.sys.write_text(path, "#!/bin/sh\necho mulai >> '$log'\nsleep 0.3\necho selesai >> '$log'\n[ \"$$1\" = nested ] && exec blood check\nexit 7\n")?
+    let _ = std.sys.Process.run_status(std.sys.argv_command(["chmod", "755", path.clone()]))?
+    path
+}
+
+/// Apakah tiap `mulai` langsung diikuti `selesai`, yaitu tidak pernah ada dua compiler aktif.
+fn one_at_a_time(log: str) -> bool {
+    let lines = log.trim().lines()
+    for i in 0..lines.len() {
+        if lines[i] != (if i % 2 == 0 { "mulai" } else { "selesai" }) { return false }
+    }
+    lines.len() % 2 == 0
+}
+
+test "tiga agent bersamaan hanya menjalankan satu compiler pada satu waktu" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let log = std.path.join(tmp.path(), "log")
+        let real = fake_blood(tmp.path(), log)?
+        let env = queue_env(tmp.path(), real)?
+        let cmds: Vec<std.sys.Command> = []
+        for _ in 0..3 {
+            let cmd = sh("blood check")
+            cmd.env = .Some(env.clone())
+            cmds.push(cmd)
+        }
+        for r in run_all(cmds, 10_000_000_000)? {
+            let .Ok(run) = r else { assert false; return }
+            assert run.end == .Exited { exit: .Code { code: 7 } }
+        }
+        let text = std.sys.Fs.read_text(log)?
+        assert text.lines().len() == 6
+        assert one_at_a_time(text)
+        // Pembanding: tanpa antrean, compiler yang sama memang tumpang tindih.
+        std.sys.write_text(log, "")?
+        let _ = run_all([sh("$real check"), sh("$real check"), sh("$real check")], 10_000_000_000)?
+        assert !one_at_a_time(std.sys.Fs.read_text(log)?)
+    }
+}
+
+test "compiler yang memanggil compiler tidak macet" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let real = fake_blood(tmp.path(), std.path.join(tmp.path(), "log"))?
+        let cmd = sh("blood nested")
+        cmd.env = .Some(queue_env(tmp.path(), real)?)
+        for r in run_all([cmd], 5_000_000_000)? {
+            let .Ok(run) = r else { assert false; return }
+            assert run.end == .Exited { exit: .Code { code: 7 } }
+        }
+    }
+}
+
+test "menghentikan pemegang giliran melepas antrean" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let env = queue_env(tmp.path(), "/bin/sleep")?
+        let holder = sh("blood 60")
+        holder.env = .Some(env.clone())
+        for r in run_all([holder], 400_000_000)? {
+            let .Ok(run) = r else { assert false; return }
+            assert run.end == .TimedOut
+        }
+        let next = sh("blood 0")
+        next.env = .Some(env.clone())
+        for r in run_all([next], 3_000_000_000)? {
+            let .Ok(run) = r else { assert false; return }
+            assert run.end == .Exited { exit: .Code { code: 0 } }
+        }
+    }
+}
+
+test "antrean yang terlewati oleh profil shell terdeteksi" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let home = tmp.path()
+        let env = queue_env(home, "/bin/true")?
+        env.push("HOME=$home")
+        assert queue_reachable(home, env)?
+        let other = std.path.join(home, "lain")
+        std.sys.Fs.make_dir_all(other)?
+        let _ = fake_blood(other, "/dev/null")?
+        std.sys.Fs.rename(std.path.join(other, "blood-asli"), std.path.join(other, "blood"))?
+        std.sys.write_text(std.path.join(home, ".profile"), "PATH=\"$other:$$PATH\"\n")?
+        assert !queue_reachable(home, env)?
+    }
+}

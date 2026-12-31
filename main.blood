@@ -20,7 +20,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys
     }
 }
 
-priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, GitError, sql.Error } {
+priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, GitError, sql.Error } {
     if args.len() == 4 && args[0] == "ask" {
         let .Some(agent) = parse_agent(args[1]) else { return usage() }
         let .Some(limit) = parse_limit(args[2]) else { return usage() }
@@ -43,6 +43,12 @@ priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, st
         std.sys.Stdio.write_out(printable(worktree_diff(tree)?))?
         return 0
     }
+    if args.len() == 2 && args[0] == "merge" { return merge_task(repo_root()?, args[1])? }
+    if args.len() == 2 && args[0] == "remove" {
+        let repo = repo_root()?
+        discard_worktree(repo, open_worktree(repo, args[1])?)?
+        return 0
+    }
     if args.len() == 1 && args[0] == "log" {
         provide { sql.sqlite.Open(store_path(repo_root()?), sql.sqlite.OpenOptions {}) } {
             prepare_store()?
@@ -61,7 +67,8 @@ priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, st
 
 /// Menjalankan `jobs` bersamaan, mencatat riwayatnya, dan menampilkan diff tiap tugas. Kode
 /// keluarnya 0 hanya jika semua agent selesai tanpa kesalahan.
-priv fn run_jobs(repo: str, jobs: Vec<Job>, limit: u64) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, GitError, sql.Error } {
+priv fn run_jobs(repo: str, jobs: Vec<Job>, limit: u64) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, GitError, sql.Error } {
+    let env = compiler_env()?
     let trees = create_worktrees(repo, jobs)?
     provide { sql.sqlite.Open(store_path(repo), sql.sqlite.OpenOptions {}) } {
         prepare_store()?
@@ -70,7 +77,9 @@ priv fn run_jobs(repo: str, jobs: Vec<Job>, limit: u64) -> u8 needs { std.sys.St
         let cmds: Vec<std.sys.Command> = []
         for i in 0..jobs.len() {
             ids.push(record_start(jobs[i], started)?)
-            cmds.push(agent_command(jobs[i].agent, .Edit, jobs[i].prompt, trees[i].path))
+            let cmd = agent_command(jobs[i].agent, .Edit, jobs[i].prompt, trees[i].path)
+            cmd.env = env.clone()
+            cmds.push(cmd)
         }
         let worst: u8 = 0
         let results = run_all(cmds, limit)?
@@ -87,6 +96,41 @@ priv fn run_jobs(repo: str, jobs: Vec<Job>, limit: u64) -> u8 needs { std.sys.St
         }
         worst
     }
+}
+
+/// Meminta persetujuan untuk `task`, lalu menggabungkannya.
+priv fn merge_task(repo: str, task: str) -> u8 needs { std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, GitError } {
+    let tree = open_worktree(repo, task)?
+    let commit = commit_task(tree, task)?
+    if commit == tree.base {
+        std.sys.Stdio.eprintln("tidak ada perubahan untuk digabung")
+        return 0
+    }
+    let .Some(approval) = ask_approval(repo, tree, task, commit)? else {
+        std.sys.Stdio.eprintln("tidak digabung")
+        return 1
+    }
+    match merge_approved(repo, approval)? {
+        .Done => {
+            std.sys.Stdio.eprintln("tugas $task digabung")
+            0
+        }
+        .Conflict { files } => {
+            std.sys.Stdio.eprintln(printable("bentrok, tidak digabung:\n  ${std.text.join(files, "\n  ")}"))
+            1
+        }
+    }
+}
+
+/// Lingkungan agent dengan antrean compiler, atau `.None` (warisi apa adanya) tanpa Blood.
+priv fn compiler_env() -> Option<Vec<str>> needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let .Some(real) = find_blood() else { return .None }
+    let .Some(dir) = queue_dir() else { return .None }
+    let env = queue_env(dir, real)?
+    if !queue_reachable(dir, env)? {
+        std.sys.Stdio.eprintln("peringatan: profil shell menaruh Blood di depan PATH, jadi antrean compiler bisa terlewati")
+    }
+    .Some(env)
 }
 
 /// Berkas riwayat milik `repo`.
@@ -126,7 +170,7 @@ priv fn report(label: str, result: Result<AgentRun, std.sys.IoError>) -> u8 need
 }
 
 priv fn usage() -> u8 needs { std.sys.Stdio } {
-    std.sys.Stdio.eprintln("pakai:\n  aorta ask AGENT DETIK PROMPT\n  aorta run DETIK AGENT TUGAS PROMPT [AGENT TUGAS PROMPT]...\n  aorta diff TUGAS\n  aorta log\nAGENT: claude, codex, agy")
+    std.sys.Stdio.eprintln("pakai:\n  aorta ask AGENT DETIK PROMPT\n  aorta run DETIK AGENT TUGAS PROMPT [AGENT TUGAS PROMPT]...\n  aorta diff TUGAS\n  aorta merge TUGAS\n  aorta remove TUGAS\n  aorta log\nAGENT: claude, codex, agy")
     2
 }
 

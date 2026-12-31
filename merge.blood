@@ -1,0 +1,68 @@
+/// Menggabungkan hasil tugas ke branch yang aktif di repo utama, hanya dengan persetujuan pengguna.
+namespace aorta
+
+/// Izin pengguna untuk menggabungkan persis satu commit. Hanya `ask_approval` yang membuatnya, dan
+/// `merge_approved` tidak bisa dipanggil tanpanya.
+pub struct Approval {
+    priv commit: str,
+    priv task: str,
+}
+
+/// Hasil penggabungan.
+@derive(Eq)
+pub enum Merged {
+    Done,
+    /// Tidak ada yang berubah di repo utama; daftar ini berisi file yang bentrok.
+    Conflict { files: Vec<str> },
+}
+
+/// Meng-commit sisa perubahan tugas di branch-nya sendiri dan mengembalikan commit terakhirnya.
+pub fn commit_task(tree: Worktree, task: str) -> str needs { std.sys.Process } fails { std.sys.IoError, GitError } {
+    let _ = git(tree.path, ["add", "--all"])?
+    if git(tree.path, ["status", "--porcelain"])? != "" {
+        let _ = git(tree.path, ["commit", "--quiet", "-m", "Tugas $task"])?
+    }
+    git(tree.path, ["rev-parse", "HEAD"])?.trim()
+}
+
+/// Menampilkan isi `commit` dan meminta pengguna mengetik nama tugasnya. `.None` jika jawabannya
+/// lain atau masukannya bukan terminal, jadi skrip dan agent tidak bisa menyetujui lewat pipa.
+pub fn ask_approval(repo: str, tree: Worktree, task: str, commit: str) -> Option<Approval> needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, GitError } {
+    let range = "${tree.base}..$commit"
+    let diff = git(repo, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--stat", "--patch", range])?
+    std.sys.Stdio.write_out(printable(diff))?
+    if !std.sys.Stdio.is_tty(0) {
+        std.sys.Stdio.eprintln("persetujuan hanya bisa diberikan lewat terminal")
+        return .None
+    }
+    let target = git(repo, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim()
+    std.sys.Stdio.write_out("\nKetik $task untuk menggabungkan perubahan di atas ke $target: ")?
+    let input = std.bytes.Bytes.new()
+    while !std.text.from_utf8_lossy(input.view_of()).contains("\n") {
+        if std.sys.Stdio.read_in(mut input)? == 0 { break }
+    }
+    if std.text.from_utf8_lossy(input.view_of()).trim() != task { return .None }
+    .Some(Approval { commit: commit.clone(), task: task.clone() })
+}
+
+/// Menggabungkan commit yang disetujui. Jika bentrok, penggabungan dibatalkan dan repo kembali
+/// seperti semula.
+pub fn merge_approved(repo: str, approval: Approval) -> Merged needs { std.sys.Process } fails { std.sys.IoError, GitError } {
+    if git(repo, ["status", "--porcelain", "--untracked-files=no"])? != "" {
+        fail GitError { message: "folder utama punya perubahan yang belum di-commit" }
+    }
+    let message = "Gabung tugas ${approval.task}"
+    try {
+        let _ = git(repo, ["merge", "--quiet", "--no-ff", "-m", message, approval.commit.clone()])?
+        return .Done
+    } catch {
+        GitError { message: reason } => {
+            let files = git(repo, ["diff", "--name-only", "--diff-filter=U"])?.lines()
+            // Git bisa menolak sebelum mulai, misalnya karena file tak terlacak akan tertimpa.
+            if files.is_empty() { fail GitError { message: reason } }
+            let _ = git(repo, ["merge", "--abort"])?
+            .Conflict { files }
+        }
+        _ => ?,
+    }
+}

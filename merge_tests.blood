@@ -1,0 +1,87 @@
+namespace aorta
+
+/// Worktree `task` dengan `a.txt` berisi `text`, sudah di-commit.
+fn finished_task(repo: str, task: str, text: str) -> (Worktree, str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
+    let tree = create_worktree(repo, task)?
+    std.sys.write_text(std.path.join(tree.path, "a.txt"), text)?
+    let commit = commit_task(tree, task)?
+    (tree, commit)
+}
+
+/// Jawaban `answer` di terminal (atau di pipa jika `tty` salah) untuk permintaan persetujuan.
+fn answer_with(repo: str, tree: Worktree, commit: str, answer: str, tty: bool) -> Option<Approval> needs { std.sys.Process } fails { std.sys.IoError, GitError } {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.set_tty(tty)
+        std.sys.Stdio.Capture.feed_text(answer)
+        ask_approval(repo, tree, "tugas", commit)?
+    }
+}
+
+test "tanpa jawaban yang tepat di terminal tidak ada persetujuan" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let repo = tmp.path()
+        test_repo(repo)?
+        let (tree, commit) = finished_task(repo, "tugas", "dua\n")?
+        assert answer_with(repo, tree, commit, "y\n", true)? is .None
+        assert answer_with(repo, tree, commit, "", true)? is .None
+        assert answer_with(repo, tree, commit, "tugas\n", false)? is .None
+        assert answer_with(repo, tree, commit, "tugas\n", true)? is .Some(_)
+    }
+}
+
+test "hanya commit yang disetujui yang digabung" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let repo = tmp.path()
+        test_repo(repo)?
+        let (tree, commit) = finished_task(repo, "tugas", "dua\n")?
+        let .Some(approval) = answer_with(repo, tree, commit, "tugas\n", true)? else { assert false; return }
+        // Agent menambah perubahan setelah persetujuan.
+        std.sys.write_text(std.path.join(tree.path, "a.txt"), "susulan\n")?
+        let _ = commit_task(tree, "tugas")?
+        assert merge_approved(repo, approval)? == .Done
+        assert std.sys.Fs.read_text(std.path.join(repo, "a.txt"))? == "dua\n"
+    }
+}
+
+test "bentrok dibatalkan tanpa mengubah folder utama" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let repo = tmp.path()
+        test_repo(repo)?
+        let (tree, commit) = finished_task(repo, "tugas", "dua\n")?
+        std.sys.write_text(std.path.join(repo, "a.txt"), "lain\n")?
+        let _ = git(repo, ["commit", "--quiet", "-am", "lain"])?
+        let head = git(repo, ["rev-parse", "HEAD"])?
+        let .Some(approval) = answer_with(repo, tree, commit, "tugas\n", true)? else { assert false; return }
+        assert merge_approved(repo, approval)? == .Conflict { files: ["a.txt"] }
+        assert git(repo, ["rev-parse", "HEAD"])? == head
+        assert git(repo, ["status", "--porcelain"])? == ""
+        assert std.sys.Fs.read_text(std.path.join(repo, "a.txt"))? == "lain\n"
+    }
+}
+
+test "folder utama yang kotor menolak penggabungan" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let repo = tmp.path()
+        test_repo(repo)?
+        let (tree, commit) = finished_task(repo, "tugas", "dua\n")?
+        let .Some(approval) = answer_with(repo, tree, commit, "tugas\n", true)? else { assert false; return }
+        std.sys.write_text(std.path.join(repo, "a.txt"), "belum\n")?
+        let refused = try {
+            let _ = merge_approved(repo, approval)?
+            false
+        } catch {
+            GitError { .. } => true,
+            _ => ?,
+        }
+        assert refused
+        assert std.sys.Fs.read_text(std.path.join(repo, "a.txt"))? == "belum\n"
+    }
+}
