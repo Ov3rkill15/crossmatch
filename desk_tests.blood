@@ -91,7 +91,7 @@ test "menutup jendela menghentikan agent dan mencatatnya" {
             let clerk = fork { serve_desk(desk, data, repo, AgentQueue { env: .None, bypassed: false }) }
             scope {
                 let worker = fork { work(desk) }
-                let _ = desk.works.try_send(Work { ticket: Ticket { room: 1, id }, cmd: sh("sleep 30"), limit_ns: 60_000_000_000 })
+                let _ = desk.works.try_send(Work { ticket: Ticket { room: 1, id }, agent: .Claude, cmd: sh("sleep 30"), limit_ns: 60_000_000_000 })
                 began = wait_board(desk, { b => b.pending.len() == 1 && b.pending[0].status == "berjalan" })
                 desk.closing.store(true, .Release)
                 std.sync.Channel.close(desk.works)
@@ -115,7 +115,7 @@ priv fn play(desk: Desk, output: str, file: str) -> str needs { std.sys.Fs } fai
     let job = desk.works.recv() catch { std.sync.ChannelClosed {} => return "" }
     let _ = desk.inbox.try_send(.Began { ticket: job.ticket })
     if !file.is_empty() { std.sys.write_text(std.path.join(job.cmd.cwd, file), "isi\n")? }
-    let _ = desk.inbox.try_send(.Ended { ticket: job.ticket, status: "selesai", output: output.clone() })
+    let _ = desk.inbox.try_send(.Ended { ticket: job.ticket, used: .Some(job.agent), status: "selesai", output: output.clone() })
     job.cmd.args[job.cmd.args.len() - 1].clone()
 }
 
@@ -193,10 +193,10 @@ test "chat biasa hanya membaca, dan proyek lain tetap bekerja" {
             ask(desk, .Send { chat: .None, text: "apa kabar", agents: [.Claude] })
             seen.push(wait_board(desk, { b => b.plain && b.pending.len() == 1 }))
             let _ = play(desk, "fitur jadi", "baru.txt") ?? ""
-            let job = desk.works.recv() catch { std.sync.ChannelClosed {} => Work { ticket: Ticket { room: 9, id: 9 }, cmd: sh(""), limit_ns: 0 } }
+            let job = desk.works.recv() catch { std.sync.ChannelClosed {} => Work { ticket: Ticket { room: 9, id: 9 }, agent: .Claude, cmd: sh(""), limit_ns: 0 } }
             args = job.cmd.args.clone()
             cwd = job.cmd.cwd.clone()
-            let _ = desk.inbox.try_send(.Ended { ticket: job.ticket, status: "selesai", output: "baik" })
+            let _ = desk.inbox.try_send(.Ended { ticket: job.ticket, used: .Some(job.agent), status: "selesai", output: "baik" })
             seen.push(wait_board(desk, { b => b.pending.is_empty() && b.places.all({ p => p.active == 0 }) }))
             ask(desk, .Visit { repo: repo.clone() })
             seen.push(wait_board(desk, { b => !b.plain && b.detail is .Some(_) }))

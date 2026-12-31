@@ -81,6 +81,12 @@ pub fn most_used(c: Crew) -> Option<i64> {
     top
 }
 
+/// Agent yang pemakaiannya dibaca otomatis setelah `used` berjalan; `.None` berarti saat aplikasi
+/// dibuka. Antigravity hanya ikut kalau baru dipakai, supaya akunnya tidak dihubungi tanpa perlu.
+pub fn crews_to_check(used: Option<Agent>) -> Vec<Agent> {
+    [ a for a in AGENTS if a != .Antigravity || used == .Some(a) ]
+}
+
 /// Batas waktu membaca pemakaian satu agent.
 priv const CHECK_NS: u64 = 45_000_000_000
 

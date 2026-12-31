@@ -43,3 +43,9 @@ test "model pilihan diingat" {
         assert model_label(load_crews(tmp.path())[0]) == "Opus"
     }
 }
+
+test "Antigravity hanya diperiksa setelah dipakai" {
+    assert crews_to_check(.None) == [.Claude, .Codex]
+    assert crews_to_check(.Some(.Claude)) == [.Claude, .Codex]
+    assert crews_to_check(.Some(.Antigravity)) == [.Claude, .Codex, .Antigravity]
+}

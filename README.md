@@ -75,7 +75,7 @@ crossmatch merge login
 
 - **Chat.** Sebut agent dengan `@claude`, `@codex`, atau `@agy`. Beberapa agent di satu pesan bekerja bergiliran dan membaca jawaban sebelumnya. Chat biasa tidak butuh proyek; di sana agent hanya menjawab.
 - **Memori bersama.** Catatan per proyek yang dibaca semua agent. Agent bisa mengusulkan catatan, dan Anda yang memutuskan.
-- **Model dan pemakaian.** Pilihan model dan sisa kuota dibaca dari CLI resmi masing-masing.
+- **Model dan pemakaian.** Pilihan model dan sisa kuota dibaca dari CLI resmi masing-masing. Untuk Antigravity, itu hanya dibaca setelah agent-nya dipakai atau saat Anda menekan **Periksa lagi**.
 - **Kecocokan antar chat.** Berjalan sendiri selagi agent bekerja, untuk enam chat terbaru, tanpa menyentuh branch atau folder kerja. Chat yang bentrok diberi tanda beserta pesan compiler-nya, dan agent membacanya di keluaran `blood check` berikutnya. Compiler hanya ikut memeriksa di proyek Blood; di proyek lain, yang terlihat hanya perubahan pada baris yang sama.
 - **Peta kode.** Berkas dan hubungannya, catatan memori yang menyebutnya, dan titik bentrok antar chat. Di proyek Blood hubungannya berasal dari compiler; untuk Python, JavaScript, TypeScript, C, dan Rust dari baris impor. Berkas lain tampil tanpa garis.
 

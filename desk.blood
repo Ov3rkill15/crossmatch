@@ -122,13 +122,14 @@ pub fn empty_board(repo: str) -> Board {
 struct Ticket { room: u64, id: i64 }
 
 /// Agent yang akan dijalankan pekerja.
-struct Work { ticket: Ticket, cmd: std.sys.Command, limit_ns: u64 }
+struct Work { ticket: Ticket, agent: Agent, cmd: std.sys.Command, limit_ns: u64 }
 
 /// Kabar untuk juru tulis.
 enum Event {
     Ask { request: Request },
     Began { ticket: Ticket },
-    Ended { ticket: Ticket, status: str, output: str },
+    /// `used` adalah agent yang sempat dijalankan.
+    Ended { ticket: Ticket, used: Option<Agent>, status: str, output: str },
     Checked { crew: Crew },
     Fitted { room: u64, fit: Fit },
     Charted { room: u64, atlas: Atlas },
@@ -189,7 +190,7 @@ pub fn work(desk: Desk) needs { std.sys.Process, std.sys.Clock } {
         let job = desk.works.recv() catch { std.sync.ChannelClosed {} => return }
         let ticket = job.ticket
         if is_stopped(desk, ticket) {
-            let _ = desk.inbox.try_send(.Ended { ticket, status: status_text(.Cancelled), output: "" })
+            let _ = desk.inbox.try_send(.Ended { ticket, used: .None, status: status_text(.Cancelled), output: "" })
             continue
         }
         let _ = desk.inbox.try_send(.Began { ticket })
@@ -199,7 +200,7 @@ pub fn work(desk: Desk) needs { std.sys.Process, std.sys.Clock } {
         } catch {
             e => ("gagal", "gagal dijalankan: ${e.path}"),
         }
-        let _ = desk.inbox.try_send(.Ended { ticket, status, output })
+        let _ = desk.inbox.try_send(.Ended { ticket, used: .Some(job.agent), status, output })
     }
 }
 
@@ -285,7 +286,7 @@ pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { s
     for p in recent_projects(projects_path(data)) { c.rooms.push(new_room(c.rooms.len(), p, false)) }
     // Pemeriksaan pemakaian berjalan di sini. Jika foldernya gagal dibuat, pemeriksaannya yang melapor.
     let _ = std.sys.Fs.make_dir_all(plain_folder(data)) ?? ()
-    for a in AGENTS { let _ = desk.errands.try_send(.Check { agent: a }) }
+    for a in crews_to_check(.None) { let _ = desk.errands.try_send(.Check { agent: a }) }
     visit(desk, mut c, repo)
     if queue.bypassed { tell(desk, "Peringatan: $QUEUE_BYPASSED") }
     loop {
@@ -328,10 +329,10 @@ pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { s
                 publish(desk, c)
             }
             .Began { ticket } => attend(desk, mut c, ticket.room, .Some(.Began { ticket })),
-            .Ended { ticket, status, output } => {
-                attend(desk, mut c, ticket.room, .Some(.Ended { ticket, status, output }))
+            .Ended { ticket, used, status, output } => {
+                attend(desk, mut c, ticket.room, .Some(.Ended { ticket, used, status, output }))
                 // Pemakaiannya baru saja berubah.
-                for a in AGENTS { if desk.errands.len() < AGENTS.len() { let _ = desk.errands.try_send(.Check { agent: a }) } }
+                for a in crews_to_check(used) { if a == .Antigravity || desk.errands.len() < AGENTS.len() { let _ = desk.errands.try_send(.Check { agent: a }) } }
             }
             .Ask { request } => attend(desk, mut c, c.shown, .Some(.Ask { request })),
         }
@@ -431,7 +432,7 @@ priv fn tell(desk: Desk, notice: str) {
 priv fn handle(desk: Desk, mut c: Room, move event: Event, crews: Vec<Crew>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
     match move event {
         .Began { ticket } => { let _ = c.active.insert(ticket.id, true) }
-        .Ended { ticket, status, output } => {
+        .Ended { ticket, status, output, .. } => {
             let id = ticket.id
             let _ = c.active.remove(id)
             desk.stopped.with { mut list => list.retain({ x => x != ticket }) }
@@ -486,7 +487,7 @@ priv fn dispatch(desk: Desk, mut c: Room, queue: AgentQueue, crews: Vec<Crew>) n
                 cmd.env = .Some(own)
             }
             c.busy.push(Busy { id: w.id, task: w.task.clone(), before })
-            let _ = desk.works.try_send(Work { ticket: Ticket { room: c.index, id: w.id }, cmd, limit_ns: TURN_LIMIT_NS })
+            let _ = desk.works.try_send(Work { ticket: Ticket { room: c.index, id: w.id }, agent: w.agent, cmd, limit_ns: TURN_LIMIT_NS })
             ""
         } catch {
             GitError { message } => printable(message),

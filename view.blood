@@ -797,7 +797,10 @@ priv fn draw_crews(s: Pane, mut v: ui.View<Act>) {
                     }
                 }
                 for i in 0..c.limits.len() { draw_limit(s, c, c.limits[i], i, mut v) }
-                if !c.checked { say(mut v, "wait", "Membaca pemakaian…", 13.0, f.regular, FAINT) }
+                if !c.checked {
+                    let text = if c.agent == .Antigravity { "Pemakaian dan daftar model dibaca setelah Antigravity dipakai, atau lewat Periksa lagi." } else { "Membaca pemakaian…" }
+                    say_wrapped(mut v, "wait", text, 13.0, f.regular, FAINT)
+                }
                 if !c.problem.is_empty() { say_wrapped(mut v, "problem", c.problem, 13.0, f.regular, RED) }
             }
         }
