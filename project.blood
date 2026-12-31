@@ -39,12 +39,15 @@ pub fn pick_project(cancelled: || -> bool) -> Option<str> needs { std.sys.Proces
     if !std.sys.Fs.exists(POWERSHELL)? { fail GitError { message: "dialog folder hanya ada di WSL; jalankan `crossmatch gui` di dalam folder proyek" } }
     let title = "Pilih folder proyek untuk Crossmatch"
     loop {
-        let shown = run_agent(std.sys.argv_command([POWERSHELL, "-NoProfile", "-STA", "-Command", PICKER, title.clone()]), PICK_NS, { => cancelled() })?
+        let shown = run_agent(std.sys.argv_command([POWERSHELL, "-NoProfile", "-STA", "-Command", PICKER, "'$title'"]), PICK_NS, { => cancelled() })?
         if shown.end is .Cancelled | .TimedOut { return .None }
         if shown.end != (End.Exited { exit: .Code { code: 0 } }) { fail GitError { message: "dialog folder Windows tidak bisa dibuka" } }
         let picked = shown.stdout.trim().clone()
         if picked.is_empty() { return .None }
-        let path = std.sys.Process.run(std.sys.argv_command(["wslpath", "-u", picked])) catch {
+        let convert = std.sys.argv_command(["wslpath", "-u", picked])
+        convert.stdout = .Capture
+        convert.stderr = .Capture
+        let path = std.sys.Process.run(convert) catch {
             std.sys.Nonzero { .. } => fail GitError { message: "folder itu tidak bisa dibuka dari WSL" }
             _ => ?
         }
