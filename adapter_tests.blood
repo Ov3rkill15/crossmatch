@@ -1,0 +1,87 @@
+namespace aorta
+
+priv fn sh(script: str) -> std.sys.Command {
+    let cmd = std.sys.command("/bin/sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, script)
+    cmd
+}
+
+/// Apakah proses `pid` sudah tidak ada, ditunggu paling lama 2 detik.
+priv fn gone(pid: u64) -> bool needs { std.sys.Process, std.sys.Clock } {
+    for _ in 0..200 {
+        let alive = try {
+            std.sys.Process.kill(pid, 0)?
+            true
+        } catch {
+            std.os.Errno { code } => code != std.os.ESRCH,
+        }
+        if !alive { return true }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    false
+}
+
+test "tiap agent memakai mode non-interaktif dan prompt tetap satu argumen" {
+    let prompt = "satu; rm -rf \"dua\""
+    let claude = agent_command(.Claude, prompt, "/w")
+    assert claude.program == "claude" && claude.args == ["-p", prompt.clone()] && claude.cwd == "/w"
+    let codex = agent_command(.Codex, prompt, "")
+    assert codex.program == "codex" && codex.args == ["exec", prompt.clone()]
+    let agy = agent_command(.Antigravity, prompt, "")
+    assert agy.program == "agy" && agy.args == ["-p", prompt.clone()]
+}
+
+test "nama agent yang tidak dikenal ditolak" {
+    assert parse_agent("codex") == .Some(.Codex)
+    assert parse_agent("bash") == .None
+}
+
+test "membaca stdout, stderr, dan kode keluar" {
+    provide { std.sys.Host } {
+        let run = run_agent(sh("echo halo; echo salah >&2; exit 3"), 10_000_000_000)?
+        assert run.stdout == "halo\n"
+        assert run.stderr == "salah\n"
+        assert run.exit == .Some(.Code { code: 3 })
+    }
+}
+
+test "keluaran besar di kedua aliran tidak macet" {
+    provide { std.sys.Host } {
+        let run = run_agent(sh("head -c 300000 /dev/zero | tr '\\0' e >&2; head -c 300000 /dev/zero | tr '\\0' o"), 20_000_000_000)?
+        assert run.stdout.len() == 300000
+        assert run.stderr.len() == 300000
+        assert run.exit == .Some(.Code { code: 0 })
+    }
+}
+
+test "batas waktu menghentikan proses beserta anaknya dan menyimpan keluaran awal" {
+    provide { std.sys.Host } {
+        let run = run_agent(sh("sleep 60 & echo $$!; wait"), 500_000_000)?
+        assert run.exit == .None
+        let grandchild = std.num.parse_u64(run.stdout.trim())?
+        assert grandchild > 0
+        assert gone(run.pid.to_u64())
+        assert gone(grandchild)
+    }
+}
+
+test "proses yang menutup stdout tetapi tidak selesai tetap dihentikan" {
+    provide { std.sys.Host } {
+        let run = run_agent(sh("exec >&- 2>&-; exec sleep 60"), 500_000_000)?
+        assert run.exit == .None
+        assert gone(run.pid.to_u64())
+    }
+}
+
+test "program yang tidak ada gagal dengan NotFound" {
+    provide { std.sys.Host } {
+        let kind: Option<std.sys.IoKind> = try {
+            let _ = run_agent(std.sys.command("aorta-tidak-ada"), 1_000_000_000)?
+            .None
+        } catch {
+            std.sys.IoError { kind, .. } => .Some(kind),
+        }
+        assert kind == .Some(.NotFound)
+    }
+}

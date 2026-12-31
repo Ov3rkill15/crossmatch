@@ -1,0 +1,78 @@
+/// Satu antarmuka untuk tiga CLI agent: mulai, baca keluaran, batal.
+namespace aorta
+
+/// CLI resmi yang didukung.
+@derive(Eq, Copy)
+pub enum Agent {
+    Claude,
+    Codex,
+    Antigravity,
+}
+
+/// Hasil satu kali menjalankan agent.
+pub struct AgentRun {
+    pid: u32,
+    /// `.None` jika Aorta yang menghentikan prosesnya.
+    exit: Option<std.sys.Exit>,
+    stdout: str,
+    /// Kosong jika prosesnya dihentikan.
+    stderr: str,
+}
+
+/// Agent bernama `name`, atau `.None` jika tidak dikenal.
+pub fn parse_agent(name: str) -> Option<Agent> {
+    match name {
+        "claude" => .Some(.Claude),
+        "codex" => .Some(.Codex),
+        "agy" => .Some(.Antigravity),
+        _ => .None,
+    }
+}
+
+/// Perintah non-interaktif `agent` untuk `prompt`, dijalankan di `cwd`. Persetujuan dan sandbox
+/// bawaan CLI tidak diubah.
+pub fn agent_command(agent: Agent, prompt: str, cwd: str) -> std.sys.Command {
+    let cmd = std.sys.command(match agent {
+        .Claude => "claude",
+        .Codex => "codex",
+        .Antigravity => "agy",
+    })
+    std.sys.arg(mut cmd, match agent {
+        .Claude => "-p",
+        .Codex => "exec",
+        .Antigravity => "-p",
+    })
+    std.sys.arg(mut cmd, prompt)
+    cmd.cwd = cwd.clone()
+    cmd
+}
+
+/// Menjalankan `cmd` tanpa stdin dan membaca stdout-nya sampai selesai. Jika `limit_ns` habis lebih
+/// dulu, seluruh grup prosesnya dihentikan dan stdout yang sudah terbaca tetap dikembalikan.
+pub fn run_agent(cmd: std.sys.Command, limit_ns: u64) -> AgentRun needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    let deadline = std.sys.Clock.now() + limit_ns
+    let child = std.sys.spawn_io(cmd, options)?
+    let pid = child.pid()
+    let out = std.bytes.Bytes.new()
+    let stop: Option<std.sys.IoError> = try {
+        while child.read_stdout_within(mut out, remaining(deadline))? > 0 {}
+        if child.wait_within(remaining(deadline))? is .Some(_) { .None } else { .Some(std.sys.io(.TimedOut, cmd.program)) }
+    } catch {
+        e => .Some(e),
+    }
+    if stop is .Some(err) {
+        child.abort()
+        if err.kind != .TimedOut { fail err }
+        return AgentRun { pid, exit: .None, stdout: std.text.from_utf8_lossy(out.view_of()), stderr: "" }
+    }
+    let rest = child.close()?
+    AgentRun { pid, exit: .Some(rest.status), stdout: std.text.from_utf8_lossy(out.view_of()), stderr: rest.stderr }
+}
+
+/// Nanodetik yang tersisa sampai `deadline`, atau 0 jika sudah lewat.
+priv fn remaining(deadline: u64) -> u64 needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if now >= deadline { 0 } else { deadline - now }
+}

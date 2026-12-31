@@ -1,0 +1,53 @@
+# Aorta
+
+Orkestrator agent AI untuk proyek Blood yang mengantrekan compiler, dibuat dengan Blood.
+
+## Posisi
+
+TUI open source yang menjalankan Claude Code, Codex, dan Antigravity CLI secara paralel, masing-masing di git worktree sendiri. Menggabungkan tiga agent sudah ada di andyyaro/orkestra dan awslabs/cli-agent-orchestrator. Pembeda Aorta adalah antrean `blood check` dan `blood test` antar-agent. Buktikan dengan perbandingan RAM dan waktu build, dengan dan tanpa antrean.
+
+## Aturan
+
+- Lingkungan: WSL2/Linux. Kunci satu versi Blood dan catat di README.
+- Blood masih pre-alpha. Baca dokumentasi dan contoh resmi sebelum menulis kode. Jangan menebak API. Anggap benar hanya jika `blood check` dan `blood test` lolos.
+- Hanya panggil CLI resmi yang sudah login (`claude -p`, `codex exec`, `agy -p`). Jangan membaca, menyalin, atau menyimpan token.
+- Jangan matikan sandbox atau persetujuan bawaan CLI. Worktree bukan sandbox.
+- Tidak ada merge ke branch utama tanpa persetujuan pemilik.
+- Commit kecil atas nama Ov3rkill15 saja, tanpa co-author Claude. Jangan push sebelum disetujui.
+- Batasi jumlah giliran dan tugas paralel agar kuota tidak cepat habis.
+- Balas dalam bahasa Indonesia.
+
+## Modul
+
+| Modul | Tugas |
+|---|---|
+| adapter | Satu antarmuka untuk tiga CLI: mulai, status, batal |
+| worktree | Buat, hapus, dan bandingkan branch |
+| queue | Batasi proses compiler yang berjalan |
+| store | Simpan riwayat tugas di SQLite |
+| tui | Tampilan dan persetujuan |
+
+Peran awal: satu agent menulis fitur, satu menulis tes, satu meninjau.
+
+Di luar MVP: desktop, mobile, browser bawaan, integrasi Slack atau Linear.
+
+## Tahapan
+
+- [ ] 0. Uji kelayakan. Selesai jika program Blood bisa menjalankan satu CLI, membaca keluarannya, dan menghentikannya.
+- [ ] 1. Satu agent: worktree, adapter pertama, tampilan diff. Selesai jika satu tugas beres tanpa menyentuh branch utama.
+- [ ] 2. Tiga agent. Selesai jika tiga worktree berjalan tanpa saling menimpa.
+- [ ] 3. Antrean tes. Selesai jika hanya satu compiler aktif pada satu waktu.
+- [ ] 4. Gabung hasil: persetujuan, merge, konflik. Selesai jika tidak ada merge tanpa persetujuan.
+- [ ] 5. Rilis: README, tes, CI, lisensi. Selesai jika orang lain bisa memasang dan menjalankannya.
+
+Jika tahap 0 gagal: berhenti dan tawarkan alternatif (misalnya versi Rust atau TypeScript lebih dulu).
+
+## Cara kerja
+
+Kerjakan tahap 0 sampai 5 berurutan tanpa menunggu di tiap tahap. Di akhir tiap tahap: jalankan `blood check` dan `blood test`, tinjau perubahan sendiri dengan skeptis (bug, API yang ditebak, tes yang tidak menguji apa pun, risiko keamanan), perbaiki, perbarui file ini, lalu commit.
+
+Berhenti dan tanya hanya kalau: Blood tidak bisa menjalankan proses, tes tetap gagal setelah beberapa percobaan, atau ada langkah yang butuh persetujuan (push, merge ke branch utama, menghapus file, memasang sesuatu di luar proyek). Di akhir, laporkan apa yang jalan, apa yang belum, dan buktinya.
+
+## Catatan kemajuan
+
+(diisi selama pengerjaan)
