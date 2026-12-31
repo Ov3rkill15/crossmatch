@@ -2,7 +2,7 @@
 
 Aorta menjalankan Claude Code, Codex, dan Antigravity CLI secara paralel, masing-masing di git worktree sendiri, dan mengantrekan compiler [Blood](https://github.com/anomalyco/blood) di antara mereka. Ditulis dengan Blood. Rencana dan catatan kemajuannya ada di [PLAN.md](PLAN.md).
 
-Dengan tiga agent yang menjalankan `blood check`, `blood test`, dan `blood build` bersamaan, antrean menurunkan RAM puncak dari sekitar 4,0 GiB ke 1,5 GiB. Bayarannya waktu: 87 detik, bukan 61. Diukur dengan `bench/antrean.sh` di satu komputer, tiga putaran.
+Dengan tiga salinan proyek yang menjalankan `blood check`, `blood test`, dan `blood build` bersamaan (tanpa agent asli), antrean menurunkan RAM puncak dari sekitar 4,0 GiB ke 1,5 GiB. Bayarannya waktu: 87 detik, bukan 61. Diukur dengan `bench/antrean.sh` di satu komputer, tiga putaran.
 
 ## Memasang
 
