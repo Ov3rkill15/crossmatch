@@ -1,12 +1,19 @@
 # Crossmatch
 
-Crossmatch menjalankan Claude Code, Codex, dan Antigravity CLI dalam satu aplikasi. Tiap chat bekerja di git worktree sendiri. Selagi agent bekerja, Crossmatch menggabungkan hasil sementara semua chat di belakang layar, memeriksanya dengan compiler, dan memberi tahu agent yang perubahannya tidak cocok dengan chat lain. Ditulis dengan [Blood](https://github.com/anomalyco/blood). Dulu bernama Aorta. Rencana dan catatan kemajuannya ada di [PLAN.md](PLAN.md).
+[![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
+[Baca dalam bahasa Indonesia](README.id.md)
 
-Panggilan compiler dari semua agent diantrekan. Dengan tiga salinan proyek yang menjalankan `blood check`, `blood test`, dan `blood build` bersamaan (tanpa agent asli), antrean menurunkan RAM puncak dari sekitar 4,0 GiB ke 1,5 GiB. Bayarannya waktu: 87 detik, bukan 61. Diukur dengan `bench/antrean.sh` di satu komputer, tiga putaran.
+Crossmatch runs Claude Code, Codex, and Antigravity CLI side by side in one desktop app. Each chat works in its own git worktree. While the agents work, Crossmatch merges every chat's unfinished changes in the background, checks the result with the compiler, and tells an agent when its change does not fit with another chat. It is written in [Blood](https://github.com/anomalyco/blood).
 
-## Memasang
+![The Crossmatch window: chats on the left, a conversation with Codex in the middle, and its changes on the right](docs/window.png)
 
-Butuh Linux x86-64 (diuji di Ubuntu 24.04 pada WSL2) dengan `git`, `clang` 18 atau lebih baru, dan `flock` (bagian dari util-linux). Crossmatch dikunci ke Blood **v0.0.28**, karena Blood masih pre-alpha dan sering berubah.
+Compiler calls from all agents go through one queue. With three copies of a project running `blood check`, `blood test`, and `blood build` at the same time (without real agents), the queue lowered peak RAM from about 4.0 GiB to 1.5 GiB. The price is time: 87 seconds instead of 61. Measured with `bench/antrean.sh` on one computer, three rounds.
+
+Crossmatch is young, and Blood is pre-alpha. The interface is in Indonesian for now.
+
+## Install
+
+You need Linux x86-64 (tested on Ubuntu 24.04 under WSL2) with `git`, `clang` 18 or newer, and `flock` (part of util-linux). Crossmatch is pinned to Blood **v0.0.28**, because Blood changes often.
 
 ```sh
 sudo apt install clang git curl libxcb1-dev
@@ -14,9 +21,9 @@ curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.28
 export PATH="$PATH:$HOME/.blood/bin"
 ```
 
-Taruh Blood di belakang `PATH` seperti di atas, juga di `~/.profile`. Kalau di depan, shell login yang dipakai sebagian CLI melewati antrean; Crossmatch memberi peringatan jika itu terjadi.
+Put Blood at the end of `PATH` as above, in `~/.profile` too. If it comes first, the login shell that some of the CLIs use skips the queue. Crossmatch warns you when that happens.
 
-Lalu, di folder repo ini:
+Then, in this repository:
 
 ```sh
 blood test
@@ -24,9 +31,9 @@ blood build
 install -Dm755 crossmatch ~/.local/bin/crossmatch
 ```
 
-### Aplikasi desktop
+### Desktop app
 
-`crossmatch gui` membuka jendela sendiri, bukan halaman browser. Di Windows, jendelanya tampil lewat WSLg bawaan WSL2. Perintah lain tetap jalan tanpa langkah ini. Untuk jendelanya, pasang Clang 19, pustaka tampilan, dan [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29, lalu bangun ulang:
+`crossmatch gui` opens its own window, not a browser page. On Windows the window is shown through WSLg, which comes with WSL2. The other commands work without this step. For the window, install Clang 19, the display libraries, and [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29, then build again:
 
 ```sh
 sudo apt install unzip clang-19 lld-19 libwayland-dev wayland-protocols libxcb1-dev libxcb-randr0-dev \
@@ -41,56 +48,64 @@ install -Dm755 crossmatch ~/.local/bin/crossmatch
 mkdir -p ~/.local/share/crossmatch/font && cp font/*.ttf ~/.local/share/crossmatch/font/
 ```
 
-Untuk membukanya dari desktop Windows, jalankan `windows/pintasan.ps1` di PowerShell. Pintasannya membuka proyek terakhir tanpa terminal.
+To open it from the Windows desktop, run `windows/pintasan.ps1` in PowerShell. The shortcut opens your last project without a terminal.
 
-### CLI agent
+Colour emoji are drawn from the Windows emoji font when Crossmatch runs under WSL. On other systems, point `CROSSMATCH_EMOJI` to a scalable colour font; without one, emoji are shown as plain text.
 
-Pasang dan login ke CLI yang ingin dipakai (`claude`, `codex`, `agy`). Crossmatch hanya memanggil perintahnya, dan tidak membaca atau menyimpan token.
+### Agent CLIs
 
-## Memakai
+Install and sign in to the CLIs you want to use (`claude`, `codex`, `agy`). Crossmatch only runs their commands. It does not read or store tokens.
 
-Jalankan di dalam repo git yang sudah punya minimal satu commit:
+## Use
+
+Run it inside a git repository that has at least one commit:
 
 ```sh
 crossmatch gui
-crossmatch run 600 codex login "Tambahkan fitur login" claude tes-login "Tulis tes untuk login"
+crossmatch run 600 codex login "Add a login feature" claude login-tests "Write tests for login"
 crossmatch tui
 crossmatch merge login
 ```
 
-| Perintah | Fungsi |
+| Command | What it does |
 |---|---|
-| `ask AGENT DETIK PROMPT` | Bertanya ke satu agent dalam mode baca |
-| `run DETIK AGENT TUGAS PROMPT ...` | Menjalankan satu tugas atau lebih, paling banyak tiga sekaligus |
-| `gui` | Membuka jendela: memberi tugas, melihat status, laporan, dan perubahannya, menghentikan agent, lalu meninjau dan menggabungkan. Menutup jendela menghentikan agent yang dijalankan dari sana |
-| `tui` | Melihat tugas dan diff-nya, lalu memilih yang akan digabung |
-| `diff TUGAS` | Menampilkan perubahan sebuah tugas |
-| `merge TUGAS` | Menampilkan perubahan, meminta persetujuan, lalu menggabungkannya ke branch aktif |
-| `remove TUGAS` | Menghapus worktree dan branch yang sudah digabung; git menolak jika belum |
-| `log` | Menampilkan 20 tugas terakhir |
+| `ask AGENT SECONDS PROMPT` | Asks one agent in read-only mode |
+| `run SECONDS AGENT TASK PROMPT ...` | Runs one or more tasks, at most three at a time |
+| `gui` | Opens the window: give tasks, follow their status, reports, and changes, stop agents, then review and merge. Closing the window stops the agents started from it |
+| `tui` | Lists tasks and their diffs, and lets you pick one to merge |
+| `diff TASK` | Shows the changes of a task |
+| `merge TASK` | Shows the changes, asks for approval, then merges them into the current branch |
+| `remove TASK` | Deletes the worktree and branch of a merged task; git refuses if it is not merged |
+| `log` | Shows the last 20 tasks |
 
-`AGENT` adalah `claude`, `codex`, atau `agy`. `DETIK` adalah batas waktu, 1 sampai 3600. Saat habis, atau saat Anda menekan Ctrl-C, Crossmatch menghentikan agent beserta proses anaknya. Tiap tugas mulai dari commit terakhir, jadi agent tidak melihat hasil agent lain sebelum digabung.
+`AGENT` is `claude`, `codex`, or `agy`. `SECONDS` is the time limit, from 1 to 3600. When it runs out, or when you press Ctrl-C, Crossmatch stops the agent and its child processes. Every task starts from the last commit, so an agent does not see another agent's work until it is merged.
 
-## Jendela
+## The window
 
-- **Chat.** Sebut agent dengan `@claude`, `@codex`, atau `@agy`. Beberapa agent di satu pesan bekerja bergiliran dan membaca jawaban sebelumnya. Chat biasa tidak butuh proyek; di sana agent hanya menjawab.
-- **Memori bersama.** Catatan per proyek yang dibaca semua agent. Agent bisa mengusulkan catatan, dan Anda yang memutuskan.
-- **Model dan pemakaian.** Pilihan model dan sisa kuota dibaca dari CLI resmi masing-masing. Untuk Antigravity, itu hanya dibaca setelah agent-nya dipakai atau saat Anda menekan **Periksa lagi**.
-- **Kecocokan antar chat.** Berjalan sendiri selagi agent bekerja, untuk enam chat terbaru, tanpa menyentuh branch atau folder kerja. Chat yang bentrok diberi tanda beserta pesan compiler-nya, dan agent membacanya di keluaran `blood check` berikutnya. Compiler hanya ikut memeriksa di proyek Blood; di proyek lain, yang terlihat hanya perubahan pada baris yang sama.
-- **Peta kode.** Berkas dan hubungannya, catatan memori yang menyebutnya, dan titik bentrok antar chat. Di proyek Blood hubungannya berasal dari compiler; untuk Python, JavaScript, TypeScript, C, dan Rust dari baris impor. Berkas lain tampil tanpa garis.
+- **Chat.** Mention agents with `@claude`, `@codex`, or `@agy`. Several agents in one message take turns and read the earlier answers. A plain chat needs no project; agents there only answer.
+- **Shared memory.** Notes per project that every agent reads. Agents can suggest notes, and you decide.
+- **Models and usage.** The model list and remaining quota come from each official CLI. For Antigravity they are read only after you use that agent or press **Periksa lagi** (check again).
+- **Fit between chats.** Runs by itself while agents work, for the six latest chats, without touching your branch or working folder. Chats that clash are marked with the compiler message, and the agent reads it in its next `blood check` output. The compiler takes part only in Blood projects; elsewhere only edits to the same lines are found.
+- **Code map.** Files and how they relate, the memory notes that mention them, and where chats clash. In Blood projects the relations come from the compiler; for Python, JavaScript, TypeScript, C, and Rust they come from import lines. Other files appear without links.
 
-## Pindah dari Aorta
+## Safety
 
-Tutup jendela Aorta yang lama, lalu buka proyeknya dengan Crossmatch. Folder `.aorta`, branch `aorta/...`, dan data di `~/.local/share/aorta` dipindahkan ke nama baru, termasuk riwayat, memori, dan worktree.
+- Agents may edit files without asking, but only through the CLIs' built-in modes: `acceptEdits` in Claude Code, `workspace-write` in Codex, and `accept-edits` with `--sandbox` in Antigravity. Modes that skip all permissions are not used.
+- Worktrees keep work apart, but they are not a sandbox.
+- A merge happens only after you type the task name in the terminal, or press the approve button in the window after a review, and only for the commit that was shown. Changes over 2,000 lines cannot be approved in the window, because they are not shown in full.
+- Agents that work on a task may run `blood check` and `blood test` without asking. `blood test` runs code written by the agent, and Claude Code does not run in a sandbox, so use Crossmatch only in repositories you trust. Other commands still follow each CLI's own permissions.
+- The queue only covers `blood` calls that agents make through `PATH`. A compiler you start yourself, or one called by its full path, does not wait in the queue.
 
-## Keamanan
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
-- Agent boleh mengubah file tanpa bertanya, tetapi hanya lewat mode bawaan CLI: `acceptEdits` di Claude Code, `workspace-write` di Codex, dan `accept-edits` dengan `--sandbox` di Antigravity. Mode yang melewati semua izin tidak dipakai.
-- Worktree memisahkan pekerjaan, tetapi bukan sandbox.
-- Penggabungan hanya terjadi setelah Anda mengetik nama tugas di terminal, atau menekan tombol setuju di jendela setelah meninjau, dan hanya untuk commit yang ditampilkan. Perubahan di atas 2.000 baris tidak bisa disetujui di jendela, karena tidak ditampilkan utuh.
-- Agent yang mengerjakan tugas boleh menjalankan `blood check` dan `blood test` tanpa bertanya. `blood test` menjalankan kode yang ditulis agent, dan Claude Code tidak dijalankan dalam sandbox, jadi pakai Crossmatch hanya di repo yang Anda percayai. Perintah lain tetap mengikuti izin bawaan CLI.
-- Antrean hanya mengatur `blood` yang dipanggil agent lewat `PATH`. Compiler yang Anda jalankan sendiri, atau yang dipanggil dengan path lengkap, tidak ikut mengantre.
+## Contributing
 
-## Lisensi
+Pull requests and issues are welcome, in English or Indonesian. [CONTRIBUTING.md](CONTRIBUTING.md) explains the setup, the modules, and a few good places to start.
 
-[MIT](LICENSE)
+## Coming from Aorta
+
+Crossmatch used to be called Aorta. Close the old Aorta window, then open the project with Crossmatch. The `.aorta` folder, `aorta/...` branches, and data in `~/.local/share/aorta` move to the new name, including history, memory, and worktrees.
+
+## License
+
+[MIT](LICENSE). The bundled fonts use the [SIL Open Font License](font/README.md).

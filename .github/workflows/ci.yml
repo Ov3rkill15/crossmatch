@@ -1,9 +1,13 @@
 name: CI
 on:
   push:
+    branches: [main]
   pull_request:
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   test:
     runs-on: ubuntu-24.04
@@ -16,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Pasang pustaka jendela
-        run: sudo apt-get update && sudo apt-get install -y libxcb1-dev
+        run: sudo apt-get update && sudo apt-get install -y libxcb1-dev libfreetype-dev libharfbuzz-dev
       - name: Pasang Blood
         run: |
           file=blood-$BLOOD_VERSION-linux-x86_64.tar.gz
