@@ -1,0 +1,97 @@
+namespace aorta
+
+/// Compiler palsu: menolak jika ada berkas berisi "rusak", atau jika `a.txt` memakai fungsi yang
+/// namanya sudah diganti di `b.txt`.
+priv fn picky_blood(dir: str) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let path = std.path.join(dir, "blood-asli")
+    std.sys.write_text(path, "#!/bin/sh\ngrep -q rusak *.txt && { echo setengah jadi; exit 1; }\ngrep -q pakai-lama a.txt && grep -q nama-baru b.txt && { echo 'fungsi lama tidak ada'; exit 1; }\ngrep -q butuh-baru a.txt && ! grep -q nama-baru b.txt && { echo 'fungsi baru belum ada'; exit 1; }\nexit 0\n")?
+    let _ = std.sys.Process.run_status(std.sys.argv_command(["chmod", "755", path.clone()]))?
+    path
+}
+
+priv fn put(repo: str, task: str, file: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(std.path.join(worktree_path(repo, task), file), text)?
+}
+
+test "dua chat yang lolos sendiri tetapi gabungannya ditolak dilaporkan" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let bin = std.r#test.TempDir.with_prefix("aorta-bin")?
+        defer bin.close_quiet()
+        let repo = tmp.path()
+        test_repo(repo)?
+        std.sys.write_text(std.path.join(repo, "package.blood"), "")?
+        std.sys.write_text(std.path.join(repo, "b.txt"), "nama-lama\n")?
+        let _ = git(repo, ["add", "package.blood", "b.txt"])?
+        let _ = git(repo, ["commit", "--quiet", "-m", "dasar"])?
+        for t in ["satu", "dua", "tiga"] { let _ = create_worktree(repo, t)? }
+        put(repo, "satu", "a.txt", "pakai-lama\n")?
+        put(repo, "dua", "b.txt", "nama-baru\n")?
+        let bench = new_bench(repo, .Some(queue_env(bin.path(), picky_blood(bin.path())?)?))
+        let tasks: Vec<str> = ["satu", "dua", "tiga"]
+        let .Some(fit) = examine(mut bench, tasks, true, 5, { => false })? else { assert false; return }
+        assert fit.compiled && fit.tasks == ["satu", "dua"] && fit.unfinished.is_empty()
+        assert fit.clashes.len() == 1
+        assert fit.clashes[0].task == "dua" && fit.clashes[0].other == "satu" && fit.clashes[0].files.is_empty()
+        assert fit.clashes[0].detail == "fungsi lama tidak ada"
+        assert notice_text(fit, "satu").contains("chat \"dua\"") && notice_text(fit, "tiga").is_empty()
+        // Agent melihat apa yang diubah chat lawannya, bukan hanya pesan compiler.
+        assert notice_text(fit, "satu").contains("+nama-baru")
+        // Indeks dan branch milik agent tidak berubah.
+        assert git(worktree_path(repo, "satu"), ["diff", "--cached", "--name-only"])? == ""
+        assert git(repo, ["rev-parse", "aorta/satu"])? == git(repo, ["rev-parse", "HEAD"])?
+
+        // Pekerjaan setengah jadi bukan ketidakcocokan.
+        put(repo, "satu", "a.txt", "rusak\n")?
+        let .Some(half) = examine(mut bench, tasks, true, 6, { => false })? else { assert false; return }
+        assert half.clashes.is_empty() && half.unfinished == ["satu"]
+
+        // Setelah disesuaikan, keduanya cocok.
+        put(repo, "satu", "a.txt", "pakai-baru\n")?
+        let .Some(good) = examine(mut bench, tasks, true, 7, { => false })? else { assert false; return }
+        assert good.clashes.is_empty() && good.unfinished.is_empty() && good.leaning.is_empty()
+
+        // Yang hanya lolos bersama chat lain ditandai.
+        put(repo, "satu", "a.txt", "butuh-baru\n")?
+        let .Some(order) = examine(mut bench, tasks, true, 7, { => false })? else { assert false; return }
+        assert order.clashes.is_empty() && order.leaning == ["satu"]
+
+        // Satu chat sudah digabung; yang lain tertinggal dan tidak cocok dengan branch utama.
+        put(repo, "satu", "a.txt", "pakai-lama\n")?
+        std.sys.write_text(std.path.join(repo, "b.txt"), "nama-baru\n")?
+        let _ = git(repo, ["commit", "--quiet", "-am", "ganti nama"])?
+        let .Some(late) = examine(mut bench, ["satu"], true, 8, { => false })? else { assert false; return }
+        assert late.clashes == [Clash { task: "satu", other: "", files: [], detail: "fungsi lama tidak ada" }]
+    }
+}
+
+test "baris yang sama terlihat tanpa compiler" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let repo = tmp.path()
+        test_repo(repo)?
+        for t in ["satu", "dua"] { let _ = create_worktree(repo, t)? }
+        put(repo, "satu", "a.txt", "kiri\n")?
+        put(repo, "dua", "a.txt", "kanan\n")?
+        let bench = new_bench(repo, .None)
+        let .Some(fit) = examine(mut bench, ["satu", "dua"], true, 5, { => false })? else { assert false; return }
+        assert !fit.compiled && fit.clashes == [Clash { task: "dua", other: "satu", files: ["a.txt"], detail: "" }]
+        assert clashes_of(fit, "satu")[0].other == "dua"
+    }
+}
+
+test "agent membaca ketidakcocokan lewat perintah blood-nya" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let env = queue_env(tmp.path(), picky_blood(tmp.path())?)?
+        let note = std.path.join(tmp.path(), "pesan")
+        std.sys.write_text(note, "Aorta: pemeriksaan kecocokan\n")?
+        env.push("AORTA_NOTICE=$note")
+        let cmd = sh("cd ${tmp.path()} && touch a.txt b.txt && blood check")
+        cmd.env = .Some(env)
+        assert run_agent(cmd, 10_000_000_000, { => false })?.stderr == "Aorta: pemeriksaan kecocokan\n"
+    }
+}

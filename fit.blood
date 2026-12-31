@@ -1,0 +1,285 @@
+/// Kecocokan antar chat: selagi agent bekerja, hasil sementara semua chat digabung di belakang layar
+/// dan diperiksa compiler. Branch, folder kerja, dan indeks git milik agent tidak disentuh.
+namespace aorta
+
+/// Chat terbaru yang ikut diperiksa.
+pub const MAX_FIT: u64 = 6
+
+/// Chat `task` tidak cocok dengan `other`; `other` kosong berarti branch utama.
+@derive(Eq)
+pub struct Clash {
+    task: str,
+    other: str,
+    /// Berkas yang mengubah baris yang sama. Kosong jika git bisa menggabungkannya.
+    files: Vec<str>,
+    /// Pesan compiler untuk gabungannya.
+    detail: str,
+}
+
+/// Hasil satu pemeriksaan.
+@derive(Eq)
+pub struct Fit {
+    /// Detik Unix.
+    at: i64,
+    /// Chat yang punya perubahan.
+    tasks: Vec<str>,
+    /// Chat yang belum lolos sendirian, jadi kecocokannya belum bisa dinilai.
+    unfinished: Vec<str>,
+    clashes: Vec<Clash>,
+    /// Chat yang hanya lolos bersama chat lain, jadi tidak boleh digabung lebih dulu.
+    leaning: Vec<str>,
+    /// Diff tiap chat di `tasks`, supaya lawannya tahu apa yang berubah.
+    diffs: Vec<str>,
+    /// Compiler ikut memeriksa. Di proyek selain Blood, hanya bentrokan baris yang terlihat.
+    compiled: bool,
+}
+
+/// Tempat memeriksa satu proyek. Hasil compiler untuk isi yang sama diingat.
+pub struct Bench {
+    repo: str,
+    /// Lingkungan dengan antrean compiler; `.None` tanpa Blood.
+    env: Option<Vec<str>>,
+    seen: Map<str, str>,
+}
+
+pub fn new_bench(repo: str, env: Option<Vec<str>>) -> Bench { Bench { repo: repo.clone(), env: env.clone(), seen: Map.new() } }
+
+/// Hasil sementara satu chat sebagai commit lepas.
+struct Side { task: str, base: str, commit: str, tree: str }
+
+priv fn bench_dir(repo: str) -> str { std.path.join(repo, ".aorta/cek") }
+
+/// Berkas pesan untuk agent di chat `task`. Pembungkus `blood` mencetaknya, jadi agent membacanya
+/// selagi masih bekerja.
+pub fn notice_path(repo: str, task: str) -> str { std.path.join(bench_dir(repo), "pesan/$task") }
+
+/// Memeriksa apakah hasil sementara `tasks` cocok satu sama lain dan dengan branch utama. `.None`
+/// jika dibatalkan. `settled` berarti tidak ada agent yang bekerja, jadi urutan penggabungannya
+/// ikut diperiksa.
+pub fn examine(mut bench: Bench, tasks: Vec<str>, settled: bool, now: i64, cancelled: || -> bool) -> Option<Fit> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, GitError } {
+    let repo = bench.repo.clone()
+    std.sys.Fs.make_dir_all(std.path.join(bench_dir(repo), "pesan"))?
+    let head = git(repo, ["rev-parse", "HEAD"])?.trim()
+    let sides: Vec<Side> = []
+    for t in tasks { if side_of(repo, t)? is .Some(s) { sides.push(s) } }
+    let diffs: Vec<str> = []
+    for s in sides { diffs.push(clip(printable(git(repo, ["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=1", s.base.clone(), s.tree.clone()])?), 6_000)) }
+    let blood = std.sys.Fs.exists(std.path.join(repo, "package.blood"))? || std.sys.Fs.exists(std.path.join(repo, "workspace.blood"))?
+    let fit = Fit { at: now, tasks: [ s.task.clone() for s in sides ], unfinished: [], clashes: [], leaning: [], diffs, compiled: blood && bench.env is .Some(_) }
+
+    // Baris yang sama lebih dulu, karena tidak butuh compiler.
+    let clean: Vec<u64> = []
+    for i in 0..sides.len() {
+        let files = join(repo, head, sides[i].commit)?.files
+        if files.is_empty() { clean.push(i) } else { fit.clashes.push(Clash { task: sides[i].task.clone(), other: "", files, detail: "" }) }
+        for j in 0..i {
+            let both = join(repo, sides[j].commit, sides[i].commit)?.files
+            if !both.is_empty() { fit.clashes.push(Clash { task: sides[i].task.clone(), other: sides[j].task.clone(), files: both, detail: "" }) }
+        }
+    }
+    if !fit.compiled || clean.is_empty() { return .Some(fit) }
+    // Satu chat yang berangkat dari branch utama terkini tidak punya lawan.
+    if sides.len() == 1 && sides[0].base == head { return .Some(fit) }
+
+    let (whole, _) = stack(repo, head, [ sides[i].commit.clone() for i in clean ])?
+    let .Some(problem) = verdict(mut bench, whole, cancelled)? else { return .None }
+    if problem.is_empty() {
+        if settled && clean.len() > 1 {
+            for i in clean {
+                let (alone, _) = stack(repo, head, [sides[i].commit.clone()])?
+                let .Some(own) = verdict(mut bench, alone, cancelled)? else { return .None }
+                if !own.is_empty() { fit.leaning.push(sides[i].task.clone()) }
+            }
+        }
+        return .Some(fit)
+    }
+
+    // Gabungannya ditolak. Yang belum lolos sendirian disisihkan, supaya pekerjaan setengah jadi
+    // tidak dilaporkan sebagai ketidakcocokan.
+    let sound: Vec<u64> = []
+    for i in clean {
+        let (alone, _) = stack(repo, head, [sides[i].commit.clone()])?
+        let .Some(own) = verdict(mut bench, alone, cancelled)? else { return .None }
+        if own.is_empty() {
+            sound.push(i)
+            continue
+        }
+        if sides[i].base != head {
+            // Lolos di folder kerjanya sendiri dan branch utamanya juga lolos: yang bentrok gabungannya.
+            let .Some(raw) = verdict(mut bench, sides[i].tree, cancelled)? else { return .None }
+            let main_tree = git(repo, ["rev-parse", "$head^{tree}"])?.trim()
+            let .Some(main) = verdict(mut bench, main_tree, cancelled)? else { return .None }
+            if raw.is_empty() && main.is_empty() {
+                fit.clashes.push(Clash { task: sides[i].task.clone(), other: "", files: [], detail: own })
+                continue
+            }
+        }
+        fit.unfinished.push(sides[i].task.clone())
+    }
+    let found = false
+    for a in 0..sound.len() {
+        for b in 0..a {
+            let (i, j) = (sound[a], sound[b])
+            let (pair, merged) = stack(repo, head, [sides[j].commit.clone(), sides[i].commit.clone()])?
+            if merged < 2 { continue }
+            let .Some(own) = verdict(mut bench, pair, cancelled)? else { return .None }
+            if own.is_empty() { continue }
+            found = true
+            fit.clashes.push(Clash { task: sides[i].task.clone(), other: sides[j].task.clone(), files: [], detail: own })
+        }
+    }
+    if !found && sound.len() > 2 {
+        // Tiap pasangan cocok, tetapi semuanya bersama tidak.
+        let (group, _) = stack(repo, head, [ sides[i].commit.clone() for i in sound ])?
+        let .Some(own) = verdict(mut bench, group, cancelled)? else { return .None }
+        if !own.is_empty() { fit.clashes.push(Clash { task: sides[sound[sound.len() - 1]].task.clone(), other: sides[sound[0]].task.clone(), files: [], detail: own }) }
+    }
+    .Some(fit)
+}
+
+/// Isi folder kerja `task` saat ini, atau `.None` jika belum ada perubahan. Indeksnya terpisah dari
+/// indeks milik agent.
+priv fn side_of(repo: str, task: str) -> Option<Side> needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
+    let tree = open_worktree(repo, task)?
+    let index = std.path.join(bench_dir(repo), "indeks-$task")
+    if !std.sys.Fs.exists(index)? { let _ = git_index(tree.path, index, ["read-tree", "HEAD"])? }
+    let _ = git_index(tree.path, index, ["add", "--all"])?
+    let now = git_index(tree.path, index, ["write-tree"])?.trim()
+    if now == git(repo, ["rev-parse", "${tree.base}^{tree}"])?.trim() { return .None }
+    .Some(Side { task: task.clone(), base: tree.base.clone(), commit: loose_commit(repo, now, [tree.base.clone()])?, tree: now })
+}
+
+priv fn git_index(dir: str, index: str, args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, GitError } {
+    let all: Vec<str> = ["env", "GIT_INDEX_FILE=$index", "git", "-C", dir.clone()]
+    for a in args { all.push(a.clone()) }
+    let cmd = std.sys.argv_command(all)
+    cmd.stdout = .Capture
+    cmd.stderr = .Capture
+    let out = std.sys.Process.run_status(cmd)?
+    if out.status != (std.sys.Exit.Code { code: 0 }) { fail GitError { message: out.stderr.trim() } }
+    out.stdout
+}
+
+/// Commit yang tidak dimiliki branch mana pun; git membersihkannya sendiri nanti.
+priv fn loose_commit(repo: str, tree: str, parents: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, GitError } {
+    let args: Vec<str> = ["-c", "user.name=Aorta", "-c", "user.email=aorta@localhost", "-c", "commit.gpgSign=false", "commit-tree", tree.clone(), "-m", "Pemeriksaan kecocokan"]
+    for p in parents {
+        args.push("-p")
+        args.push(p.clone())
+    }
+    git(repo, args)?.trim()
+}
+
+/// Gabungan dua commit; `files` terisi jika bentrok.
+struct Joined { tree: str, files: Vec<str> }
+
+priv fn join(repo: str, a: str, b: str) -> Joined needs { std.sys.Process } fails { std.sys.IoError, GitError } {
+    let cmd = std.sys.argv_command(["git", "-C", repo.clone(), "-c", "core.quotePath=false", "merge-tree", "--write-tree", "--name-only", "--no-messages", a.clone(), b.clone()])
+    cmd.stdout = .Capture
+    cmd.stderr = .Capture
+    let out = std.sys.Process.run_status(cmd)?
+    let conflict = out.status == (std.sys.Exit.Code { code: 1 })
+    if !conflict && out.status != (std.sys.Exit.Code { code: 0 }) { fail GitError { message: out.stderr.trim() } }
+    let lines = out.stdout.trim().lines()
+    if lines.is_empty() { fail GitError { message: "git merge-tree tidak memberi hasil" } }
+    Joined { tree: lines[0].clone(), files: if conflict { [ printable(l) for l in lines[1..lines.len()] if !l.is_empty() ] } else { [] } }
+}
+
+/// Menumpuk `commits` di atas `head` dan melewati yang bentrok. Mengembalikan isinya dan berapa yang
+/// ikut.
+priv fn stack(repo: str, head: str, commits: Vec<str>) -> (str, u64) needs { std.sys.Process } fails { std.sys.IoError, GitError } {
+    let at = head.clone()
+    let tree = git(repo, ["rev-parse", "$head^{tree}"])?.trim()
+    let merged: u64 = 0
+    for c in commits {
+        let next = join(repo, at, c)?
+        if !next.files.is_empty() { continue }
+        tree = next.tree
+        at = loose_commit(repo, tree, [at.clone(), c.clone()])?
+        merged += 1
+    }
+    (tree, merged)
+}
+
+/// Menulis isi `$$4` ke folder pemeriksaan lalu memeriksanya. `flock` mencegah dua Aorta memakai
+/// folder itu bersamaan.
+priv const CHECK: str = "GIT_INDEX_FILE=\"$$3\" git -C \"$$1\" --work-tree=\"$$2\" read-tree -u --reset \"$$4\" || exit 97; cd \"$$2\" && exec blood check --all-errors"
+
+/// Pesan compiler untuk isi `tree`; kosong berarti lolos, `.None` berarti dibatalkan.
+priv fn verdict(mut bench: Bench, tree: str, cancelled: || -> bool) -> Option<str> needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, GitError } {
+    if bench.seen.contains(tree) { return .Some(bench.seen.get(tree) ?? "") }
+    let home = bench_dir(bench.repo)
+    let dir = std.path.join(home, "isi")
+    std.sys.Fs.make_dir_all(dir)?
+    let cmd = std.sys.argv_command(["flock", std.path.join(home, "kunci"), "sh", "-c", CHECK, "cek", bench.repo.clone(), dir.clone(), std.path.join(home, "indeks"), tree.clone()])
+    cmd.env = bench.env.clone()
+    let run = run_agent(cmd, 5 * 60 * 1_000_000_000, cancelled)?
+    let text = match run.end {
+        .Exited { exit: .Code { code: 0 } } => "",
+        .Exited { exit: .Code { code: 97 } } => fail GitError { message: run.stderr.trim() },
+        .Exited { .. } => clip(printable("${run.stdout}\n${run.stderr}").trim().replace("$dir/", ""), 1_500),
+        _ => return .None,
+    }
+    // Compiler yang gagal tanpa pesan tetap berarti ditolak.
+    let answer = if text.is_empty() && run.end != (.Exited { exit: .Code { code: 0 } }) { "compiler gagal tanpa pesan" } else { text }
+    let _ = bench.seen.insert(tree.clone(), answer.clone())
+    .Some(answer)
+}
+
+/// Lawan `task` dan bentrokannya, dilihat dari `task`.
+pub fn clashes_of(fit: Fit, task: str) -> Vec<Clash> {
+    let out: Vec<Clash> = []
+    for c in fit.clashes {
+        if c.task == task { out.push(c.clone()) } else if c.other == task { out.push(Clash { task: task.clone(), other: c.task.clone(), files: c.files.clone(), detail: c.detail.clone() }) }
+    }
+    out
+}
+
+/// Pesan untuk agent di `task`; kosong jika semuanya cocok.
+pub fn notice_text(fit: Fit, task: str) -> str {
+    let parts: Vec<str> = []
+    for c in clashes_of(fit, task) {
+        let other = if c.other.is_empty() { "branch utama" } else { "chat \"${c.other}\"" }
+        parts.push(if c.files.is_empty() { "Perubahan di sini dan $other lolos sendiri-sendiri, tetapi gabungannya ditolak compiler:\n${c.detail}" } else { "Perubahan di sini dan $other mengubah baris yang sama di: ${std.text.join(c.files, ", ")}" })
+    }
+    for c in clashes_of(fit, task) {
+        for i in 0..fit.tasks.len() { if fit.tasks[i] == c.other { parts.push("Perubahan di chat \"${c.other}\":\n${fit.diffs[i]}") } }
+    }
+    if parts.is_empty() { "" } else { "Aorta: pemeriksaan kecocokan\n${std.text.join(parts, "\n\n")}\n" }
+}
+
+/// Proyek yang perlu diawasi. `turns` naik setiap kali ada yang terjadi di sana.
+@derive(Eq)
+pub struct Watch { room: u64, repo: str, tasks: Vec<str>, busy: bool, turns: u64 }
+
+/// Jeda antar pemeriksaan selagi agent bekerja.
+priv const FIT_EVERY_NS: u64 = 15_000_000_000
+
+/// Memeriksa proyek yang diawasi sampai jendela ditutup.
+pub fn watch_fit(desk: Desk, queue: AgentQueue) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let benches: Map<u64, Bench> = Map.new()
+    let turns: Map<u64, u64> = Map.new()
+    let last: Map<u64, u64> = Map.new()
+    while !desk.closing.load(.Acquire) {
+        std.sys.Clock.sleep(std.time.millis(400))
+        let list = desk.watched.with { list => list.clone() }
+        for w in list {
+            let now = std.sys.Clock.now()
+            let quiet = turns.contains(w.room) && (turns.get(w.room) ?? 0) == w.turns
+            if quiet && !(w.busy && now - (last.get(w.room) ?? 0) >= FIT_EVERY_NS) { continue }
+            let _ = turns.insert(w.room, w.turns)
+            let bench = benches.remove(w.room) ?? new_bench(w.repo, queue.env)
+            // Folder yang sedang ditulis agent bisa gagal dibaca; putaran berikutnya mencoba lagi.
+            let fit = try { examine(mut bench, w.tasks, !w.busy, unix_now(), { => desk.closing.load(.Acquire) })? } catch {
+                GitError { .. } => Option<Fit>.None,
+                std.sys.IoError { .. } => Option<Fit>.None,
+            }
+            let _ = benches.insert(w.room, move bench)
+            let _ = last.insert(w.room, std.sys.Clock.now())
+            if move fit is .Some(found) {
+                for t in w.tasks { std.sys.write_text(notice_path(w.repo, t), notice_text(found, t)) catch { std.sys.IoError { .. } => {} } }
+                let _ = desk.inbox.try_send(.Fitted { room: w.room, fit: found })
+            }
+        }
+    }
+}

@@ -4,11 +4,12 @@
 namespace aorta
 
 /// Compiler yang dipanggil dari dalam compiler (misalnya oleh tes) sudah memegang giliran, jadi
-/// tidak boleh mengantre lagi.
+/// tidak boleh mengantre lagi. `AORTA_NOTICE` berisi pesan untuk agent yang memanggilnya.
 priv const SHIM: str = """
 #!/bin/sh
 if [ -n "$$AORTA_QUEUE_HELD" ]; then exec "$$AORTA_BLOOD" "$$@"; fi
 export AORTA_QUEUE_HELD=1
+if [ -s "$$AORTA_NOTICE" ]; then cat "$$AORTA_NOTICE" >&2; fi
 exec flock --close "$$AORTA_LOCK" "$$AORTA_BLOOD" "$$@"
 """
 
