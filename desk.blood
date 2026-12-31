@@ -39,6 +39,8 @@ pub enum Request {
     UseModel { agent: Agent, model: str },
     /// Membaca ulang pemakaian semua agent.
     CheckUsage,
+    /// Menyusun ulang peta kode proyek yang ditampilkan.
+    Chart,
 }
 
 /// Satu proyek di daftar.
@@ -100,6 +102,7 @@ pub struct Board {
     crews: Vec<Crew>,
     /// Pemeriksaan kecocokan terakhir di proyek ini.
     fit: Option<Fit>,
+    atlas: Option<Atlas>,
     branch: str,
     chats: Vec<Chat>,
     /// Giliran yang sedang berjalan atau menunggu, dari semua chat.
@@ -111,7 +114,7 @@ pub struct Board {
 
 /// `Board` kosong untuk `repo`.
 pub fn empty_board(repo: str) -> Board {
-    Board { rev: 0, places: [], repo: repo.clone(), plain: false, crews: [], fit: .None, branch: "", chats: [], pending: [], detail: .None, notes: [], notice: "" }
+    Board { rev: 0, places: [], repo: repo.clone(), plain: false, crews: [], fit: .None, atlas: .None, branch: "", chats: [], pending: [], detail: .None, notes: [], notice: "" }
 }
 
 /// Giliran `id` di proyek ke-`room`; tiap proyek punya nomor giliran sendiri.
@@ -128,13 +131,14 @@ enum Event {
     Ended { ticket: Ticket, status: str, output: str },
     Checked { crew: Crew },
     Fitted { room: u64, fit: Fit },
+    Charted { room: u64, atlas: Atlas },
     /// Pesan dari pekerjaan sampingan.
     Trouble { text: str },
 }
 
 /// Pekerjaan sampingan yang tidak boleh menahan juru tulis.
 @derive(Eq)
-enum Errand { PickProject, Check { agent: Agent } }
+enum Errand { PickProject, Check { agent: Agent }, Chart { room: u64, repo: str, env: Option<Vec<str>>, notes: Vec<str> } }
 
 /// Bagian yang dipakai bersama oleh jendela, juru tulis, dan pekerja.
 pub struct Desk {
@@ -206,6 +210,13 @@ pub fn run_errands(desk: Desk, data: str, zone: i64) needs { std.sys.Process, st
         if desk.closing.load(.Acquire) { continue }
         match errand {
             .Check { agent } => { let _ = desk.inbox.try_send(.Checked { crew: check_crew(agent, plain_folder(data), zone, { => desk.closing.load(.Acquire) }) }) }
+            .Chart { room, repo, env, notes } => {
+                let atlas = try { chart(repo, env, notes)? } catch {
+                    GitError { message } => Atlas { spots: [], ties: [], left_out: 0, problem: message },
+                    std.sys.IoError { path, .. } => Atlas { spots: [], ties: [], left_out: 0, problem: "Tidak bisa menjalankan $path" },
+                }
+                let _ = desk.inbox.try_send(.Charted { room, atlas })
+            }
             .PickProject => {
                 let problem = try {
                     if pick_project({ => desk.closing.load(.Acquire) })? is .Some(repo) { ask(desk, .Visit { repo }) }
@@ -254,10 +265,11 @@ struct Room {
     tasks: Vec<str>,
     turns: u64,
     fit: Option<Fit>,
+    atlas: Option<Atlas>,
 }
 
 priv fn new_room(index: u64, repo: str, plain: bool) -> Room {
-    Room { index, repo: repo.clone(), plain, ready: false, active: Map.new(), waiting: [], busy: [], opened: .None, review: .None, notice: "", tasks: [], turns: 0, fit: .None }
+    Room { index, repo: repo.clone(), plain, ready: false, active: Map.new(), waiting: [], busy: [], opened: .None, review: .None, notice: "", tasks: [], turns: 0, fit: .None, atlas: .None }
 }
 
 /// Folder kerja giliran di chat `task`.
@@ -298,9 +310,17 @@ pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { s
                 c.rooms[room].fit = .Some(fit)
                 publish(desk, c)
             }
+            .Charted { room, atlas } => {
+                c.rooms[room].atlas = .Some(atlas)
+                publish(desk, c)
+            }
             .Trouble { text } => tell(desk, printable(text)),
             .Ask { request: .Visit { repo: to } } => visit(desk, mut c, to),
             .Ask { request: .AddProject } => { let _ = desk.errands.try_send(.PickProject) }
+            .Ask { request: .Chart } => {
+                let r = c.rooms[c.shown]
+                if !r.plain { let _ = desk.errands.try_send(.Chart { room: r.index, repo: r.repo.clone(), env: c.queue.env.clone(), notes: desk.board.with { b => [ n.text.clone() for n in b.notes ] } }) }
+            }
             .Ask { request: .CheckUsage } => for a in AGENTS { let _ = desk.errands.try_send(.Check { agent: a }) },
             .Ask { request: .UseModel { agent, model } } => {
                 for i in 0..c.crews.len() { if c.crews[i].agent == agent { c.crews[i].model = model.clone() } }
@@ -395,6 +415,7 @@ priv fn publish(desk: Desk, c: Clerk) {
         b.plain = c.rooms[c.shown].plain
         b.crews = c.crews.clone()
         b.fit = c.rooms[c.shown].fit.clone()
+        b.atlas = c.rooms[c.shown].atlas.clone()
     }
 }
 
@@ -422,7 +443,7 @@ priv fn handle(desk: Desk, mut c: Room, move event: Event, crews: Vec<Crew>) nee
             answer(desk, mut c, move request, crews)?
         }
         // Ditangani juru tulis sendiri.
-        .Checked { .. } | .Fitted { .. } | .Trouble { .. } => {}
+        .Checked { .. } | .Fitted { .. } | .Charted { .. } | .Trouble { .. } => {}
     }
 }
 
@@ -593,7 +614,7 @@ priv fn answer(desk: Desk, mut c: Room, move request: Request, crews: Vec<Crew>)
                 desk.stopped.with { mut list => list.push(Ticket { room: c.index, id: b.id }) }
             }
         }
-        .Visit { .. } | .AddProject | .UseModel { .. } | .CheckUsage => {}
+        .Visit { .. } | .AddProject | .UseModel { .. } | .CheckUsage | .Chart => {}
         .Remove { task } => {
             idle(c, task)?
             c.review = .None

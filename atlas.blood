@@ -1,0 +1,340 @@
+/// Peta kode: berkas proyek, hubungan aslinya, dan catatan memori yang menyebutnya.
+///
+/// Di proyek Blood, hubungan berasal dari compiler. Untuk Python, JavaScript, TypeScript, C, dan Rust,
+/// hubungan dibaca dari baris impor yang mengarah ke berkas yang ada. Bahasa lain tampil tanpa garis.
+namespace aorta
+
+/// Berkas terbanyak yang digambar, supaya petanya tetap terbaca dan ringan.
+priv const MAX_FILES: u64 = 240
+/// Simbol per panggilan ke compiler.
+priv const NAMES_PER_CALL: u64 = 800
+priv const MAX_READ: u64 = 400_000
+
+@derive(Eq)
+pub struct Spot {
+    /// Jalur berkas, atau isi catatan.
+    label: str,
+    note: bool,
+    /// Hubungan jenis berkas ini bisa dibaca.
+    known: bool,
+    /// Letak dari -1 sampai 1.
+    x: f32,
+    y: f32,
+    /// Banyaknya berkas atau catatan yang terhubung.
+    links: u64,
+}
+
+/// `from` memakai `to` sebanyak `count` kali.
+@derive(Eq, Copy)
+pub struct Tie { from: u64, to: u64, count: u64 }
+
+@derive(Eq)
+pub struct Atlas {
+    spots: Vec<Spot>,
+    ties: Vec<Tie>,
+    /// Berkas yang tidak digambar.
+    left_out: u64,
+    /// Compiler gagal memberi hubungan; kosong jika lancar.
+    problem: str,
+}
+
+/// Menyusun peta proyek di `repo` dengan catatan `notes`.
+pub fn chart(repo: str, env: Option<Vec<str>>, notes: Vec<str>) -> Atlas needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
+    let files: Vec<str> = [ f.clone() for f in git(repo, ["-c", "core.quotePath=false", "ls-files"])?.lines() if !f.is_empty() ]
+    let at: Map<str, u64> = Map.new()
+    for i in 0..files.len() { let _ = at.insert(files[i].clone(), i) }
+    let ties: Map<(u64, u64), u64> = Map.new()
+    let problem = ""
+    if files.len() > 0 && env is .Some(_) && [ f.clone() for f in files if f.ends_with(".blood") ].len() > 0 {
+        problem = compiler_ties(repo, env, files, at, mut ties)?
+    }
+    for i in 0..files.len() {
+        if language(files[i]) == "" || language(files[i]) == "blood" { continue }
+        // Berkas yang besar, biner, atau hilang tetap tampil, hanya tanpa hubungan.
+        let text = std.sys.Fs.read_text(std.path.join(repo, files[i])) catch { _ => continue }
+        if text.len() > MAX_READ { continue }
+        for name in imports(files[i], text) {
+            for guess in places_of(files[i], name) {
+                if at.contains(guess) {
+                    tie(mut ties, i, at.get(guess) ?? i)
+                    break
+                }
+            }
+        }
+    }
+    arrange(files, notes, ties, problem)
+}
+
+priv fn tie(mut ties: Map<(u64, u64), u64>, from: u64, to: u64) {
+    if from != to { let _ = ties.insert((from, to), (ties.get((from, to)) ?? 0) + 1) }
+}
+
+/// Jenis berkas yang hubungannya bisa dibaca; kosong untuk yang lain.
+priv fn language(path: str) -> str {
+    let ext = std.path.extension(path) catch { std.NotFound {} => return "" }
+    match ext.trim_matches(".") {
+        "blood" => "blood",
+        "py" => "py",
+        "js" | "jsx" | "mjs" | "cjs" | "ts" | "tsx" | "vue" | "svelte" => "js",
+        "c" | "h" | "cc" | "cpp" | "hpp" => "c",
+        "rs" => "rs",
+        _ => "",
+    }
+}
+
+/// Siapa memakai apa menurut compiler Blood. Mengembalikan alasan jika gagal.
+priv fn compiler_ties(repo: str, env: Option<Vec<str>>, files: Vec<str>, at: Map<str, u64>, mut ties: Map<(u64, u64), u64>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let ask: Vec<str> = ["blood", "map", "--names", "--json"]
+    for f in files { if f.ends_with(".blood") { ask.push("--file=$f") } }
+    let (listed, trouble) = ask_blood(repo, env, ask)?
+    if !trouble.is_empty() { return trouble }
+    let home: Map<str, u64> = Map.new()
+    let names: Vec<str> = []
+    try {
+        let raw = std.bytes.of_str(listed)
+        let list = std.json.Cursor.new(raw.view_of())
+        while list.next_elem()? is .Some(x) {
+            let kind = x.str_or("kind", "")?
+            let file = x.str_or("file", "")?
+            let name = x.str_or("name", "")?
+            if kind == "test" || kind == "impl" || !at.contains(file) || home.contains(name) { continue }
+            let _ = home.insert(name.clone(), at.get(file) ?? 0)
+            names.push(name)
+        }
+    } catch { std.json.Bad { .. } => return "Daftar simbol dari compiler tidak bisa dibaca." }
+    let from: u64 = 0
+    while from < names.len() {
+        let to = std.num.min(names.len(), from + NAMES_PER_CALL)
+        let ask: Vec<str> = ["blood", "show", "--callers", "--json"]
+        for n in names[from..to] { ask.push(n.clone()) }
+        let (text, trouble) = ask_blood(repo, env, ask)?
+        if !trouble.is_empty() { return trouble }
+        from = to
+        // Untuk satu simbol, compiler menjawab tanpa daftar.
+        let whole = if text.starts_with("{\"target\"") { "{\"items\":[$text]}" } else { text }
+        try {
+            let raw = std.bytes.of_str(whole)
+            let items = std.json.Cursor.new(raw.view_of()).field("items")?
+            while items.next_elem()? is .Some(item) {
+                let name = item.str_or("target", "")?
+                let .Some(list) = item.opt_field("callers")? else { continue }
+                while list.next_elem()? is .Some(c) {
+                    let file = c.str_or("file", "")?
+                    if at.contains(file) && home.contains(name) { tie(mut ties, at.get(file) ?? 0, home.get(name) ?? 0) }
+                }
+            }
+        } catch { std.json.Bad { .. } => return "Hubungan dari compiler tidak bisa dibaca." }
+    }
+    ""
+}
+
+/// Keluaran perintah Blood dan alasan kegagalannya.
+priv fn ask_blood(repo: str, env: Option<Vec<str>>, args: Vec<str>) -> (str, str) needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.argv_command(args)
+    cmd.cwd = repo.clone()
+    cmd.env = env.clone()
+    cmd.stdout = .Capture
+    cmd.stderr = .Capture
+    let out = std.sys.Process.run_status(cmd)?
+    if out.status == (std.sys.Exit.Code { code: 0 }) { return (out.stdout, "") }
+    ("", "Compiler belum bisa membaca hubungan kode ini. ${clip(printable("${out.stderr}${out.stdout}").trim(), 160)}")
+}
+
+/// Nama yang diimpor `text`, seperti tertulis di berkasnya.
+pub fn imports(path: str, text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let kind = language(path)
+    for whole in text.lines() {
+        let line = whole.trim()
+        match kind {
+            "py" => {
+                if line.starts_with("import ") {
+                    for part in line[7..line.len()].clone().split(",") { if first_word(part) is .Some(w) { out.push(w) } }
+                } else if line.starts_with("from ") {
+                    let words = line.split_whitespace()
+                    if words.len() < 4 || words[2] != "import" { continue }
+                    let gap = if words[1].ends_with(".") { "" } else { "." }
+                    // `from a import b` bisa berarti berkas a/b.py atau isi a.py.
+                    for part in std.text.join([ w.clone() for w in words[3..words.len()] ], " ").trim_matches("()").split(",") { if first_word(part) is .Some(w) { out.push("${words[1]}$gap$w") } }
+                    out.push(words[1].clone())
+                }
+            }
+            "js" => for mark in ["from ", "import ", "import(", "require("] { if after(line, mark) is .Some(w) && w.starts_with(".") { out.push(w) } },
+            "c" => if line.starts_with("#") && after(line, "include ") is .Some(w) { out.push(w) },
+            "rs" => {
+                let bare = if line.starts_with("pub mod ") { line[4..line.len()].clone() } else { line.clone() }
+                if bare.starts_with("mod ") && bare.ends_with(";") { out.push(bare[4..bare.len() - 1].trim()) }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+priv fn first_word(part: str) -> Option<str> {
+    let words = part.split_whitespace()
+    if words.is_empty() { .None } else { .Some(words[0].clone()) }
+}
+
+/// Isi tanda kutip tepat setelah `mark`.
+priv fn after(line: str, mark: str) -> Option<str> {
+    let at = std.text.find(line, mark) catch { std.NotFound {} => return .None }
+    let rest = line[at + mark.len()..line.len()].trim()
+    for q in ["\"", "'"] {
+        if !rest.starts_with(q) { continue }
+        let inner = rest[1..rest.len()]
+        let end = std.text.find(inner, q) catch { std.NotFound {} => return .None }
+        return .Some(inner[0..end].clone())
+    }
+    .None
+}
+
+/// Jalur yang mungkin dimaksud `name` di berkas `path`, dari yang paling mungkin.
+pub fn places_of(path: str, name: str) -> Vec<str> {
+    let dir = std.path.parent(path) catch { std.NotFound {} => "" }
+    let out: Vec<str> = []
+    match language(path) {
+        "py" => {
+            let up: u64 = 0
+            while up < name.len() && name[up..up + 1] == "." { up += 1 }
+            let rest = name[up..name.len()].clone().replace(".", "/")
+            let bases: Vec<str> = if up == 0 { [dir.clone(), "", "src"] } else {
+                let base = dir.clone()
+                for _ in 1..up { base = std.path.parent(base) catch { std.NotFound {} => "" } }
+                [base]
+            }
+            for b in bases {
+                let stem = beside(b, rest)
+                out.push("$stem.py")
+                out.push(beside(stem, "__init__.py"))
+            }
+        }
+        "js" => {
+            let stem = beside(dir, name)
+            out.push(stem.clone())
+            for e in ["ts", "tsx", "js", "jsx", "mjs", "vue", "svelte"] { out.push("$stem.$e") }
+            for e in ["ts", "tsx", "js", "jsx"] { out.push("$stem/index.$e") }
+            // TypeScript menulis impor `./a.js` untuk berkas a.ts.
+            if stem.ends_with(".js") { out.push("${stem[0..stem.len() - 3]}.ts") }
+        }
+        "c" => {
+            out.push(beside(dir, name))
+            out.push(beside("", name))
+            out.push(beside("include", name))
+        }
+        "rs" => {
+            let file = std.path.file_name(path) catch { std.NotFound {} => "" }
+            let base = if file == "main.rs" || file == "lib.rs" || file == "mod.rs" { dir } else { path[0..path.len() - 3].clone() }
+            out.push(beside(base, "$name.rs"))
+            out.push(beside(base, "$name/mod.rs"))
+        }
+        _ => {}
+    }
+    out
+}
+
+priv fn beside(dir: str, name: str) -> str { std.path.normalize(if dir.is_empty() || dir == "." { name.clone() } else { "$dir/$name" }) }
+
+/// Memilih berkas yang paling terhubung, menambah catatan, lalu menata letaknya.
+priv fn arrange(files: Vec<str>, notes: Vec<str>, ties: Map<(u64, u64), u64>, problem: str) -> Atlas {
+    let degree: Vec<u64> = [ 0 for _ in files ]
+    for k in ties.keys() {
+        degree[k.0] += 1
+        degree[k.1] += 1
+    }
+    // Ambang hubungan terkecil yang membuat jumlahnya muat.
+    let floor: u64 = 0
+    while files.len() > MAX_FILES && [ d for d in degree if d >= floor ].len() > MAX_FILES { floor += 1 }
+    let spare = if floor == 0 { 0 } else { MAX_FILES - [ d for d in degree if d >= floor ].len() }
+    let spots: Vec<Spot> = []
+    let place: Map<u64, u64> = Map.new()
+    for i in 0..files.len() {
+        if degree[i] < floor {
+            if spare == 0 || degree[i] + 1 < floor { continue }
+            spare -= 1
+        }
+        let _ = place.insert(i, spots.len())
+        spots.push(Spot { label: files[i].clone(), note: false, known: !language(files[i]).is_empty(), x: 0.0, y: 0.0, links: 0 })
+    }
+    let kept = spots.len()
+    let out: Vec<Tie> = []
+    for k in ties.keys() { if place.contains(k.0) && place.contains(k.1) { out.push(Tie { from: place.get(k.0) ?? 0, to: place.get(k.1) ?? 0, count: ties.get(k) ?? 1 }) } }
+    for n in notes {
+        let me = spots.len()
+        spots.push(Spot { label: n.clone(), note: true, known: true, x: 0.0, y: 0.0, links: 0 })
+        for i in 0..kept { if mentions(n, spots[i].label) { out.push(Tie { from: me, to: i, count: 1 }) } }
+    }
+    for t in out {
+        spots[t.from].links += 1
+        spots[t.to].links += 1
+    }
+    settle(mut spots, out)
+    Atlas { spots, ties: out, left_out: files.len() - kept, problem: problem.clone() }
+}
+
+/// `note` menyebut berkas `path`, lengkap atau hanya namanya.
+priv fn mentions(note: str, path: str) -> bool {
+    let name = std.path.file_name(path) catch { std.NotFound {} => return false }
+    for w in note.split_whitespace() {
+        let word = w.trim_matches("`'\"(),.;:!?")
+        if word == path || word == name { return true }
+    }
+    false
+}
+
+/// Yang terhubung saling mendekat, yang lain saling menjauh.
+priv fn settle(mut spots: Vec<Spot>, ties: Vec<Tie>) {
+    let n = spots.len()
+    if n < 2 { return }
+    for i in 0..n {
+        let r = std.f32.sqrt((i.to_f32() + 0.5) / n.to_f32())
+        let turn = i.to_f32() * 2.399963
+        spots[i].x = r * std.f32.cos(turn)
+        spots[i].y = r * std.f32.sin(turn)
+    }
+    let k = 1.3 / std.f32.sqrt(n.to_f32())
+    let heat: f32 = 0.12
+    for _ in 0..260 {
+        let push: Vec<(f32, f32)> = [ (0.0, 0.0) for _ in 0..n ]
+        for i in 0..n {
+            for j in 0..i {
+                let dx = spots[i].x - spots[j].x
+                let dy = spots[i].y - spots[j].y
+                let d2 = std.num.max(dx * dx + dy * dy, 0.0001)
+                let f = k * k / d2
+                push[i] = (push[i].0 + dx * f, push[i].1 + dy * f)
+                push[j] = (push[j].0 - dx * f, push[j].1 - dy * f)
+            }
+        }
+        for t in ties {
+            let dx = spots[t.from].x - spots[t.to].x
+            let dy = spots[t.from].y - spots[t.to].y
+            // Berkas yang dipakai semua orang tidak boleh menarik semuanya ke satu titik.
+            let f = std.f32.sqrt(dx * dx + dy * dy) / k / std.f32.sqrt(std.num.max(spots[t.from].links, spots[t.to].links).to_f32())
+            push[t.from] = (push[t.from].0 - dx * f, push[t.from].1 - dy * f)
+            push[t.to] = (push[t.to].0 + dx * f, push[t.to].1 + dy * f)
+        }
+        for i in 0..n {
+            let px = push[i].0 - spots[i].x * 0.6
+            let py = push[i].1 - spots[i].y * 0.6
+            let len = std.num.max(std.f32.sqrt(px * px + py * py), 0.0001)
+            let step = std.num.min(len, heat)
+            spots[i].x += px / len * step
+            spots[i].y += py / len * step
+        }
+        heat = std.num.max(heat * 0.985, 0.002)
+    }
+    let (x0, x1, y0, y1) = (spots[0].x, spots[0].x, spots[0].y, spots[0].y)
+    for s in spots {
+        x0 = std.num.min(x0, s.x)
+        x1 = std.num.max(x1, s.x)
+        y0 = std.num.min(y0, s.y)
+        y1 = std.num.max(y1, s.y)
+    }
+    let w = std.num.max(x1 - x0, 0.001)
+    let h = std.num.max(y1 - y0, 0.001)
+    for i in 0..n {
+        spots[i].x = (spots[i].x - x0) / w * 2.0 - 1.0
+        spots[i].y = (spots[i].y - y0) / h * 2.0 - 1.0
+    }
+}

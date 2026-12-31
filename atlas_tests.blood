@@ -1,0 +1,29 @@
+namespace aorta
+
+test "impor hanya mengarah ke berkas yang mungkin" {
+    assert imports("a.py", "import os, app.kasir as k\nfrom .harga import total, diskon\nx = 1") == ["os", "app.kasir", ".harga.total", ".harga.diskon", ".harga"]
+    assert places_of("app/a.py", ".harga")[0] == "app/harga.py"
+    assert places_of("app/ui/a.py", "..harga")[0] == "app/harga.py"
+    assert imports("a.ts", "import { x } from './x'\nimport React from 'react'\nconst y = require(\"../y.js\")") == ["./x", "../y.js"]
+    assert places_of("web/a.ts", "../y.js")[0] == "y.js"
+    assert imports("a.c", "#include <stdio.h>\n#include \"b.h\"") == ["b.h"]
+    assert places_of("src/main.rs", "kasir")[0] == "src/kasir.rs"
+}
+
+test "peta menghubungkan berkas dan catatan yang menyebutnya" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("aorta")?
+        defer tmp.close_quiet()
+        let repo = tmp.path()
+        test_repo(repo)?
+        std.sys.write_text(std.path.join(repo, "harga.py"), "def total(): pass\n")?
+        std.sys.write_text(std.path.join(repo, "kasir.py"), "import os\nfrom harga import total\n")?
+        let _ = git(repo, ["add", "--all"])?
+        let m = chart(repo, .None, ["Harga dihitung di `harga.py`."])?
+        assert m.problem == "" && m.left_out == 0
+        assert [ s.label.clone() for s in m.spots ] == ["a.txt", "harga.py", "kasir.py", "Harga dihitung di `harga.py`."]
+        assert m.ties.len() == 2
+        assert m.spots[1].links == 2 && m.spots[0].links == 0 && !m.spots[0].known && m.spots[3].note
+        for s in m.spots { assert s.x >= -1.0 && s.x <= 1.0 && s.y >= -1.0 && s.y <= 1.0 }
+    }
+}

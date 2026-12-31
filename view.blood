@@ -181,6 +181,7 @@ priv fn draw_side(s: Pane, mut v: ui.View<Act>) {
         side_link(mut v, f, "crew", "Model dan pemakaian", "", s.tab == .Crew, .Panel { tab: .Crew })
         if !s.board.plain {
             let files = match s.board.detail { .Some(d) => match d.diff { .Some(x) => x.len(), .None => 0 }, .None => 0 }
+            side_link(mut v, f, "map", "Peta kode", "", s.map.open, .Map { on: !s.map.open })
             side_link(mut v, f, "changes", "Perubahan", "$files", s.tab == .Changes, .Panel { tab: .Changes })
         }
     }
@@ -229,7 +230,7 @@ priv fn draw_dots(agents: Vec<str>, mut v: ui.View<Act>) {
 }
 
 /// `text` paling banyak `max` karakter.
-priv fn short(text: str, max: u64) -> str {
+pub fn short(text: str, max: u64) -> str {
     if std.text.char_count(text) <= max { return text.clone() }
     let out = ""
     let n: u64 = 0
@@ -243,7 +244,7 @@ priv fn short(text: str, max: u64) -> str {
 
 priv fn draw_main(s: Pane, mut v: ui.View<Act>) {
     let panel = glass(mut v, ui.Insets.all(0.0))
-    v.stack("main", ui.Box { w: .Fill, h: .Fill, style: panel }) { mut v => draw_talk(s, mut v) }
+    v.stack("main", ui.Box { w: .Fill, h: .Fill, style: panel }) { mut v => if s.map.open && !s.board.plain && !reviewing(s) { draw_map(s, mut v) } else { draw_talk(s, mut v) } }
 }
 
 priv fn draw_talk(s: Pane, mut v: ui.View<Act>) {
@@ -696,7 +697,7 @@ priv fn draw_clash(s: Pane, c: Clash, i: u64, mut v: ui.View<Act>) {
 }
 
 /// Judul chat `task` untuk disebut di kalimat; kosong berarti branch utama.
-priv fn chat_title(s: Pane, task: str) -> str {
+pub fn chat_title(s: Pane, task: str) -> str {
     if task.is_empty() { return s.board.branch.clone() }
     for c in s.board.chats { if c.task == task { return "chat \"${short(c.title, 32)}\"" } }
     "chat \"$task\""

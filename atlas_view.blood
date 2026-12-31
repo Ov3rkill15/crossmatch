@@ -1,0 +1,237 @@
+/// Gambar peta kode: geser dengan menyeret, perbesar dengan roda, klik untuk melihat hubungan.
+namespace aorta
+
+/// Yang sedang dilihat di peta.
+@derive(Eq)
+pub struct MapView {
+    open: bool = false
+    zoom: f32 = 1.0
+    /// Geseran dari tengah dalam poin.
+    x: f32 = 0.0
+    y: f32 = 0.0
+    pick: Option<u64> = .None
+    /// Letak penunjuk selagi peta diseret.
+    grab: Option<(f32, f32)> = .None
+}
+
+/// Garis atau titik per kanvas; pustakanya membatasi 256.
+priv const PER_CANVAS: u64 = 240
+priv const MAX_LABELS: u64 = 70
+priv const GOLD: ui.Color = ui.Color.from_rgb(0xffd98a, 1.0)
+priv const DUST: ui.Color = ui.Color.from_rgb(0xb98f98, 1.0)
+
+/// Letak `spot` di peta berukuran `w` kali `h`.
+priv fn spot_at(m: MapView, spot: Spot, w: f32, h: f32) -> (f32, f32) {
+    (w / 2.0 + m.x + spot.x * (w / 2.0 - 60.0) * m.zoom, h / 2.0 + m.y + spot.y * (h / 2.0 - 34.0) * m.zoom)
+}
+
+priv fn spot_size(spot: Spot) -> f32 { 3.5 + std.num.min(9.0, std.f32.sqrt(spot.links.to_f32()) * 1.5) }
+
+/// Berkas atau catatan di bawah penunjuk.
+pub fn spot_under(a: Atlas, m: MapView, x: f32, y: f32, w: f32, h: f32) -> Option<u64> {
+    let best: Option<u64> = .None
+    let near: f32 = 1_000_000.0
+    for i in 0..a.spots.len() {
+        let (sx, sy) = spot_at(m, a.spots[i], w, h)
+        let far = std.f32.sqrt((sx - x) * (sx - x) + (sy - y) * (sy - y))
+        if far <= spot_size(a.spots[i]) + 7.0 && far < near {
+            near = far
+            best = .Some(i)
+        }
+    }
+    best
+}
+
+/// Chat yang mengubah `path`.
+priv fn changers(fit: Option<Fit>, path: str) -> Vec<str> {
+    let .Some(x) = fit else { return [] }
+    let out: Vec<str> = []
+    for i in 0..x.tasks.len() { if x.changed[i].contains(path) { out.push(x.tasks[i].clone()) } }
+    out
+}
+
+/// `path` termasuk yang membuat dua chat tidak cocok.
+pub fn clashing(fit: Option<Fit>, path: str) -> bool {
+    let .Some(x) = fit else { return false }
+    for c in x.clashes {
+        if c.files.contains(path) { return true }
+        if !c.files.is_empty() { continue }
+        for i in 0..x.tasks.len() { if (x.tasks[i] == c.task || x.tasks[i] == c.other) && x.changed[i].contains(path) { return true } }
+    }
+    false
+}
+
+priv fn spot_ink(s: Pane, spot: Spot) -> ui.Color {
+    if spot.note { return GOLD }
+    if clashing(s.board.fit, spot.label) { return RED }
+    if !changers(s.board.fit, spot.label).is_empty() { return GREEN }
+    DUST
+}
+
+priv fn spot_name(spot: Spot) -> str {
+    if spot.note { return short(spot.label.replace("\n", " "), 26) }
+    std.path.file_name(spot.label) catch { std.NotFound {} => spot.label.clone() }
+}
+
+pub fn draw_map(s: Pane, mut v: ui.View<Act>) {
+    let f = s.faces
+    let bar = v.style(ui.Style { pad: ui.Insets.xy(14.0, 0.0) })
+    let line = v.style(ui.Style { bg: .Some(LINE) })
+    // Lebar dan tinggi panel tengah setelah panel lain, jarak, dan garis tepinya.
+    let w = std.num.max(200.0, v.width() - 650.0)
+    let h = std.num.max(160.0, v.height() - 118.0 - 51.0 - 112.0)
+    v.col("map", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("bar", ui.Box { style: bar, h: .Fixed { pt: 50.0 }, align: .Center, gap: 6.0 }) { mut v =>
+            say(mut v, "title", "Peta kode", 15.0, f.semi, INK)
+            v.space()
+            quiet(mut v, f, "less", "Kecilkan", .MapZoom { closer: false, x: w / 2.0, y: h / 2.0, w, h })
+            quiet(mut v, f, "more", "Perbesar", .MapZoom { closer: true, x: w / 2.0, y: h / 2.0, w, h })
+            quiet(mut v, f, "again", "Perbarui", .Send { request: .Chart })
+            quiet(mut v, f, "back", "Kembali ke chat", .Map { on: false })
+        }
+        v.rect("l1", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
+        match s.board.atlas {
+            .None => v.col("wait", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => say(mut v, "text", "Membaca hubungan antar berkas", 14.0, f.regular, SOFT) },
+            .Some(a) => {
+                draw_field(s, a, w, h, mut v)
+                v.rect("l2", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
+                draw_facts(s, a, mut v)
+            }
+        }
+    }
+}
+
+priv fn draw_field(s: Pane, a: Atlas, w: f32, h: f32, mut v: ui.View<Act>) {
+    let f = s.faces
+    let clip_it = v.style(ui.Style { clip_children: true })
+    let at = [ spot_at(s.map, p, w, h) for p in a.spots ]
+    let inks = [ spot_ink(s, p) for p in a.spots ]
+    // Yang terhubung ke pilihan; tanpa pilihan, semuanya setara.
+    let lit: Vec<bool> = [ s.map.pick is .None for _ in a.spots ]
+    if s.map.pick is .Some(p) {
+        if p < lit.len() { lit[p] = true }
+        for t in a.ties {
+            if t.from == p { lit[t.to] = true }
+            if t.to == p { lit[t.from] = true }
+        }
+    }
+    v.stack("field", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: clip_it }) { mut v =>
+        let from: u64 = 0
+        while from < a.ties.len() {
+            let to = std.num.min(a.ties.len(), from + PER_CANVAS)
+            v.canvas_static("ties$from", ui.Size { w, h }) { mut c =>
+                for t in a.ties[from..to] {
+                    let picked = s.map.pick == .Some(t.from) || s.map.pick == .Some(t.to)
+                    let broken = inks[t.from] == RED && inks[t.to] == RED
+                    let alpha: f32 = if picked { 0.75 } else if broken { 0.7 } else if s.map.pick is .Some(_) { 0.05 } else { 0.16 }
+                    let ink = if broken { ui.Color.from_rgb(0xff9d9d, alpha) } else if a.spots[t.from].note { ui.Color.from_rgb(0xffd98a, alpha) } else { ui.Color.from_rgb(0xf0c4cc, alpha) }
+                    let width: f32 = if picked || broken { 1.6 } else { std.num.min(2.4, 0.8 + t.count.to_f32() * 0.03) }
+                    c.line(ui.canvas.Pt { x: at[t.from].0, y: at[t.from].1 }, ui.canvas.Pt { x: at[t.to].0, y: at[t.to].1 }, ui.canvas.StrokeStyle { width, ink })
+                }
+            }
+            from = to
+        }
+        from = 0
+        while from < a.spots.len() {
+            let to = std.num.min(a.spots.len(), from + PER_CANVAS / 2)
+            v.canvas_static("dots$from", ui.Size { w, h }) { mut c =>
+                for i in from..to {
+                    let r = spot_size(a.spots[i])
+                    let ink = if lit[i] { inks[i] } else { ui.Color.from_rgb(0x6b4650, 1.0) }
+                    let mid = ui.canvas.Pt { x: at[i].0, y: at[i].1 }
+                    c.arc(mid, r / 2.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: r, ink })
+                    if s.map.pick == .Some(i) { c.arc(mid, r + 4.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 1.5, ink: INK }) }
+                }
+            }
+            from = to
+        }
+        for l in labels(s, a, at, inks, lit, w, h, mut v) {
+            let pad = v.style(ui.Style { pad: ui.Insets { left: l.x, top: l.y } })
+            v.col_ix(l.spot, ui.Box { w: .Fill, h: .Fill, style: pad }) { mut v => say(mut v, "name", l.text, 12.0, f.regular, if s.map.pick == .Some(l.spot) { INK } else { SOFT }) }
+        }
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Down { button: .Left, .. } => .Send(.MapDown { x: e.x, y: e.y, w, h })
+            .Move => if s.map.grab is .Some(_) { .Send(.MapMove { x: e.x, y: e.y }) } else { .Pass }
+            .Up { .. } | .Cancel => .Send(.MapUp)
+            .Wheel { dy, .. } => if dy == 0.0 { .Pass } else { .Send(.MapZoom { closer: dy < 0.0, x: e.x, y: e.y, w, h }) }
+            _ => .Pass
+        }
+    }
+}
+
+priv struct Label { spot: u64, text: str, x: f32, y: f32 }
+
+/// Nama yang muat tanpa saling menimpa; yang penting didahulukan.
+priv fn labels(s: Pane, a: Atlas, at: Vec<(f32, f32)>, inks: Vec<ui.Color>, lit: Vec<bool>, w: f32, h: f32, mut v: ui.View<Act>) -> Vec<Label> {
+    let rank: Vec<u64> = []
+    for i in 0..a.spots.len() {
+        let inside = at[i].0 > 0.0 && at[i].0 < w && at[i].1 > 0.0 && at[i].1 < h - 14.0
+        rank.push(if !inside || !lit[i] { 0 } else { 1 + a.spots[i].links + (if s.map.pick == .Some(i) { 100_000 } else { 0 }) + (if inks[i] != DUST { 10_000 } else { 0 }) })
+    }
+    let font = ui.Font.sized(12.0, s.faces.regular)
+    let taken: Vec<ui.Rect> = [ ui.Rect.new(at[i].0 - spot_size(a.spots[i]), at[i].1 - spot_size(a.spots[i]), spot_size(a.spots[i]) * 2.0, spot_size(a.spots[i]) * 2.0) for i in 0..a.spots.len() ]
+    let out: Vec<Label> = []
+    while out.len() < MAX_LABELS {
+        let best: u64 = 0
+        for i in 0..rank.len() { if rank[i] > rank[best] { best = i } }
+        if rank.is_empty() || rank[best] == 0 { break }
+        rank[best] = 0
+        let text = spot_name(a.spots[best])
+        let wide = v.measure_text(text, font)
+        let box = ui.Rect.new(std.num.max(2.0, std.num.min(w - wide - 2.0, at[best].0 - wide / 2.0)), at[best].1 + spot_size(a.spots[best]) + 1.0, wide, 15.0)
+        let free = s.map.pick == .Some(best)
+        if !free {
+            let hit = false
+            for t in taken { if box.x < t.x + t.w && t.x < box.x + box.w && box.y < t.y + t.h && t.y < box.y + box.h { hit = true } }
+            if hit { continue }
+        }
+        taken.push(box)
+        out.push(Label { spot: best, text, x: box.x, y: box.y })
+    }
+    out
+}
+
+/// Keterangan pilihan, atau arti warna jika belum ada yang dipilih.
+priv fn draw_facts(s: Pane, a: Atlas, mut v: ui.View<Act>) {
+    let f = s.faces
+    let pad = v.style(ui.Style { pad: ui.Insets.xy(16.0, 12.0) })
+    v.col("facts", ui.Box { h: .Fill, style: pad, gap: 5.0 }) { mut v =>
+        if s.map.pick is .Some(i) && i < a.spots.len() {
+            let p = a.spots[i]
+            v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                say(mut v, "path", if p.note { "Catatan memori" } else { short(p.label, 56) }, 13.5, if p.note { f.semi } else { f.mono }, INK)
+                v.space()
+                if !p.note { quiet(mut v, f, "use", "Sebut di chat", .Put { text: "`${p.label}` " }) }
+            }
+            if p.note { say_wrapped(mut v, "text", short(p.label, 170), 13.0, f.regular, SOFT) }
+            let uses: Vec<str> = [ spot_name(a.spots[t.to]) for t in a.ties if t.from == i ]
+            let used: Vec<str> = [ spot_name(a.spots[t.from]) for t in a.ties if t.to == i ]
+            if !p.known { say(mut v, "unknown", "Hubungan untuk jenis berkas ini belum bisa dibaca.", 13.0, f.regular, SOFT) }
+            if !uses.is_empty() { say(mut v, "uses", listing(if p.note { "Menyebut" } else { "Memakai" }, uses), 13.0, f.regular, SOFT) }
+            if !used.is_empty() { say(mut v, "used", listing("Dipakai", used), 13.0, f.regular, SOFT) }
+            let who = changers(s.board.fit, p.label)
+            if !who.is_empty() { say(mut v, "who", short("${if clashing(s.board.fit, p.label) { "Tidak cocok" } else { "Diubah" }} di ${std.text.join([ chat_title(s, t) for t in who ], ", ")}", 90), 13.0, f.regular, spot_ink(s, p)) }
+        } else {
+            let files = [ p.links for p in a.spots if !p.note ].len()
+            say(mut v, "count", "$files berkas, ${a.ties.len()} hubungan${if a.left_out > 0 { ". ${a.left_out} berkas lain tidak digambar" } else { "" }}", 13.5, f.regular, INK)
+            say(mut v, "hint", "Klik titik untuk melihat hubungannya, seret untuk menggeser, putar roda untuk memperbesar.", 13.0, f.regular, SOFT)
+            if a.problem.is_empty() {
+                v.row("legend", ui.Box { gap: 16.0, align: .Center }) { mut v =>
+                    for k in [("Berkas", DUST), ("Diubah chat", GREEN), ("Tidak cocok", RED), ("Catatan memori", GOLD)] {
+                        v.row(k.0, ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            v.canvas_static("dot", ui.Size { w: 9.0, h: 9.0 }) { mut c => c.arc(ui.canvas.Pt { x: 4.5, y: 4.5 }, 2.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 4.0, ink: k.1 }) }
+                            say(mut v, "name", k.0, 12.5, f.regular, SOFT)
+                        }
+                    }
+                }
+            } else { say_wrapped(mut v, "problem", a.problem, 12.5, f.regular, RED) }
+        }
+    }
+}
+
+priv fn listing(verb: str, names: Vec<str>) -> str {
+    let first = std.text.join([ n.clone() for n in names[0..std.num.min(5, names.len())] ], ", ")
+    "$verb $first${if names.len() > 5 { ", dan ${names.len() - 5} lainnya" } else { "" }}"
+}

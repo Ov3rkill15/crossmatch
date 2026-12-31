@@ -32,6 +32,13 @@ pub enum Act {
     SaveNote,
     Send { request: Request },
     Frame { act: FrameAct },
+    /// Membuka atau menutup peta kode.
+    Map { on: bool },
+    MapDown { x: f32, y: f32, w: f32, h: f32 },
+    MapMove { x: f32, y: f32 },
+    MapUp,
+    /// Memperbesar atau mengecilkan peta dengan titik (x, y) tetap di tempatnya.
+    MapZoom { closer: bool, x: f32, y: f32, w: f32, h: f32 },
     /// Menampilkan juga pesan sebelum yang terakhir.
     Older,
 }
@@ -69,6 +76,7 @@ pub struct Pane {
     editing: Option<Editing>,
     /// Pesan lama di chat yang terbuka ikut ditampilkan.
     older: bool,
+    map: MapView,
     board: Board,
     /// Aorta menggambar bingkainya sendiri.
     framed: bool,
@@ -83,7 +91,7 @@ pub struct Pane {
 
 /// Jendela kosong untuk `repo`.
 pub fn new_pane(repo: str) -> Pane {
-    Pane { draft: new_draft(), hushed: false, query: .None, tab: .Changes, picking: .None, merged: true, editing: .None, older: false, board: empty_board(repo), framed: false, maximized: false, faces: Faces {}, now: 0, zone: 0, step: 0 }
+    Pane { draft: new_draft(), hushed: false, query: .None, tab: .Changes, picking: .None, merged: true, editing: .None, older: false, map: MapView {}, board: empty_board(repo), framed: false, maximized: false, faces: Faces {}, now: 0, zone: 0, step: 0 }
 }
 
 /// Menu di atas kotak pesan.
@@ -154,6 +162,7 @@ pub fn choices(s: Pane) -> Vec<Choice> {
         Choice { label: "Tambah catatan memori", act: .EditNote { id: 0, text: "" } },
         Choice { label: "Lihat perubahan", act: .Panel { tab: .Changes } },
         Choice { label: "Pilih model dan lihat pemakaian", act: .Panel { tab: .Crew } },
+        Choice { label: "Buka peta kode", act: .Map { on: true } },
         Choice { label: "Tambah proyek", act: .Send { request: .AddProject } },
     ]
     if s.board.detail is .Some(d) {
@@ -180,6 +189,7 @@ pub fn react(mut s: Pane, move act: Act) -> Vec<Todo> {
             []
         }
         .Put { text } => {
+            s.map.open = false
             s.hushed = false
             edit_draft(mut s.draft, .Insert { text })
             [.Focus]
@@ -251,8 +261,38 @@ pub fn react(mut s: Pane, move act: Act) -> Vec<Todo> {
             if e.text.trim().is_empty() { [] } else { [.Ask { request: .AddNote { text: e.text } }] }
         }
         .Send { request } => {
+            if request is .Open { .. } | .Visit { .. } { s.map = MapView {} }
             if request is .Open { .. } | .Visit { .. } { return [.Ask { request }, .Focus] }
             [.Ask { request }]
+        }
+        .Map { on } => {
+            s.map.open = on
+            if on { [.Ask { request: .Chart }] } else { [.Focus] }
+        }
+        .MapDown { x, y, w, h } => {
+            if s.board.atlas is .Some(a) { s.map.pick = spot_under(a, s.map, x, y, w, h) }
+            s.map.grab = .Some((x, y))
+            []
+        }
+        .MapMove { x, y } => {
+            if s.map.grab is .Some(from) {
+                s.map.x += x - from.0
+                s.map.y += y - from.1
+                s.map.grab = .Some((x, y))
+            }
+            []
+        }
+        .MapUp => {
+            s.map.grab = .None
+            []
+        }
+        .MapZoom { closer, x, y, w, h } => {
+            let next = std.num.max(0.5, std.num.min(6.0, if closer { s.map.zoom * 1.2 } else { s.map.zoom / 1.2 }))
+            let ratio = next / s.map.zoom
+            s.map.x = (x - w / 2.0) * (1.0 - ratio) + s.map.x * ratio
+            s.map.y = (y - h / 2.0) * (1.0 - ratio) + s.map.y * ratio
+            s.map.zoom = next
+            []
         }
         .Older => {
             s.older = true

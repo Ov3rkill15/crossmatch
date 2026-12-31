@@ -30,6 +30,8 @@ pub struct Fit {
     leaning: Vec<str>,
     /// Diff tiap chat di `tasks`, supaya lawannya tahu apa yang berubah.
     diffs: Vec<str>,
+    /// Berkas yang diubah tiap chat di `tasks`.
+    changed: Vec<Vec<str>>,
     /// Compiler ikut memeriksa. Di proyek selain Blood, hanya bentrokan baris yang terlihat.
     compiled: bool,
 }
@@ -63,9 +65,13 @@ pub fn examine(mut bench: Bench, tasks: Vec<str>, settled: bool, now: i64, cance
     let sides: Vec<Side> = []
     for t in tasks { if side_of(repo, t)? is .Some(s) { sides.push(s) } }
     let diffs: Vec<str> = []
-    for s in sides { diffs.push(clip(printable(git(repo, ["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=1", s.base.clone(), s.tree.clone()])?), 6_000)) }
+    let changed: Vec<Vec<str>> = []
+    for s in sides {
+        changed.push([ f.clone() for f in git(repo, ["-c", "core.quotePath=false", "diff", "--name-only", s.base.clone(), s.tree.clone()])?.lines() if !f.is_empty() ])
+        diffs.push(clip(printable(git(repo, ["-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--unified=1", s.base.clone(), s.tree.clone()])?), 6_000))
+    }
     let blood = std.sys.Fs.exists(std.path.join(repo, "package.blood"))? || std.sys.Fs.exists(std.path.join(repo, "workspace.blood"))?
-    let fit = Fit { at: now, tasks: [ s.task.clone() for s in sides ], unfinished: [], clashes: [], leaning: [], diffs, compiled: blood && bench.env is .Some(_) }
+    let fit = Fit { at: now, tasks: [ s.task.clone() for s in sides ], unfinished: [], clashes: [], leaning: [], diffs, changed, compiled: blood && bench.env is .Some(_) }
 
     // Baris yang sama lebih dulu, karena tidak butuh compiler.
     let clean: Vec<u64> = []
