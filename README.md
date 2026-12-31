@@ -53,7 +53,7 @@ aorta merge login
 - Agent boleh mengubah file tanpa bertanya, tetapi hanya lewat mode bawaan CLI: `acceptEdits` di Claude Code, `workspace-write` di Codex, dan `accept-edits` dengan `--sandbox` di Antigravity. Mode yang melewati semua izin tidak dipakai.
 - Worktree memisahkan pekerjaan, tetapi bukan sandbox.
 - Penggabungan hanya terjadi setelah Anda mengetik nama tugas di terminal, dan hanya untuk commit yang ditampilkan.
-- Dengan izin bawaan, baru Codex yang bisa menjalankan `blood check` dan `blood test` sendiri. Claude Code dan Antigravity bisa mengubah file, tetapi perintah shell mereka ditolak karena tidak ada yang bisa ditanyai dalam mode tanpa layar. Aorta tidak menambah izin itu.
+- Agent yang mengerjakan tugas boleh menjalankan `blood check` dan `blood test` tanpa bertanya. `blood test` menjalankan kode yang ditulis agent, dan Claude Code tidak dijalankan dalam sandbox, jadi pakai Aorta hanya di repo yang Anda percayai. Perintah lain tetap mengikuti izin bawaan CLI.
 - Antrean hanya mengatur `blood` yang dipanggil agent lewat `PATH`. Compiler yang Anda jalankan sendiri, atau yang dipanggil dengan path lengkap, tidak ikut mengantre.
 
 ## Lisensi

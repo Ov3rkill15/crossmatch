@@ -53,19 +53,31 @@ pub fn agent_name(agent: Agent) -> str {
 pub enum Access {
     /// Hanya membaca dan menjawab.
     Read,
-    /// Mengubah file. Sandbox atau izin bawaan CLI untuk hal lain tetap aktif.
+    /// Mengubah file serta menjalankan `blood check` dan `blood test`. Sandbox atau izin bawaan CLI
+    /// untuk hal lain tetap aktif.
     Edit,
 }
+
+/// Izin tambahan agy untuk satu sesi; pengaturan pengguna tidak diubah.
+priv const AGY_SETTINGS: str = "{\"permissions\":{\"allow\":[\"command(blood check)\",\"command(blood test)\"]}}"
 
 /// Perintah non-interaktif `agent` untuk `prompt`, dijalankan di `cwd`.
 pub fn agent_command(agent: Agent, access: Access, prompt: str, cwd: str) -> std.sys.Command {
     let edit = access == .Edit
     let args: Vec<str> = match agent {
-        .Claude => ["claude", "--permission-mode", if edit { "acceptEdits" } else { "manual" }, "-p", prompt.clone()],
+        .Claude => if edit {
+            ["claude", "--permission-mode", "acceptEdits", "--allowedTools", "Bash(blood check),Bash(blood check *),Bash(blood test),Bash(blood test *)", "-p", prompt.clone()]
+        } else {
+            ["claude", "--permission-mode", "manual", "-p", prompt.clone()]
+        },
         .Codex => ["codex", "exec", "--color", "never", "--sandbox", if edit { "workspace-write" } else { "read-only" }, "--", prompt.clone()],
         // Tanpa `--no-server`, agy bisa menyerahkan kerja ke server bersama yang tidak ikut
         // berhenti saat proses ini dihentikan.
-        .Antigravity => ["agy", "--no-server", "--sandbox", "--mode", if edit { "accept-edits" } else { "plan" }, "-p", prompt.clone()],
+        .Antigravity => if edit {
+            ["agy", "--no-server", "--sandbox", "--mode", "accept-edits", "--settings", AGY_SETTINGS, "-p", prompt.clone()]
+        } else {
+            ["agy", "--no-server", "--sandbox", "--mode", "plan", "-p", prompt.clone()]
+        },
     }
     let cmd = std.sys.argv_command(args)
     cmd.cwd = cwd.clone()

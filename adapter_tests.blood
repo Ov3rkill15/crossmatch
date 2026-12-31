@@ -38,9 +38,9 @@ test "perintah tiap agent menjaga prompt tetap satu argumen" {
 }
 
 test "akses ubah tidak pernah melewati izin atau sandbox CLI" {
-    assert agent_command(.Claude, .Edit, "x", "").args == ["--permission-mode", "acceptEdits", "-p", "x"]
+    assert agent_command(.Claude, .Edit, "x", "").args == ["--permission-mode", "acceptEdits", "--allowedTools", "Bash(blood check),Bash(blood check *),Bash(blood test),Bash(blood test *)", "-p", "x"]
     assert agent_command(.Codex, .Edit, "x", "").args == ["exec", "--color", "never", "--sandbox", "workspace-write", "--", "x"]
-    assert agent_command(.Antigravity, .Edit, "x", "").args == ["--no-server", "--sandbox", "--mode", "accept-edits", "-p", "x"]
+    assert agent_command(.Antigravity, .Edit, "x", "").args == ["--no-server", "--sandbox", "--mode", "accept-edits", "--settings", AGY_SETTINGS, "-p", "x"]
 }
 
 test "nama agent yang tidak dikenal ditolak" {
