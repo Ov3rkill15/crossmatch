@@ -6,10 +6,10 @@ Panggilan compiler dari semua agent diantrekan. Dengan tiga salinan proyek yang 
 
 ## Memasang
 
-Butuh Linux x86-64 (diuji di Ubuntu 24.04 pada WSL2) dengan `git`, `clang` 16 atau lebih baru, dan `flock` (bagian dari util-linux). Crossmatch dikunci ke Blood **v0.0.28**, karena Blood masih pre-alpha dan sering berubah.
+Butuh Linux x86-64 (diuji di Ubuntu 24.04 pada WSL2) dengan `git`, `clang` 18 atau lebih baru, dan `flock` (bagian dari util-linux). Crossmatch dikunci ke Blood **v0.0.28**, karena Blood masih pre-alpha dan sering berubah.
 
 ```sh
-sudo apt install clang git curl
+sudo apt install clang git curl libxcb1-dev
 curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.28
 export PATH="$PATH:$HOME/.blood/bin"
 ```

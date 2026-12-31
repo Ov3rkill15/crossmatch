@@ -15,6 +15,8 @@ jobs:
       BLOOD_CPU: generic
     steps:
       - uses: actions/checkout@v4
+      - name: Pasang pustaka jendela
+        run: sudo apt-get update && sudo apt-get install -y libxcb1-dev
       - name: Pasang Blood
         run: |
           file=blood-$BLOOD_VERSION-linux-x86_64.tar.gz
