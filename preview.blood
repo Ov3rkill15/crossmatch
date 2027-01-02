@@ -1,0 +1,206 @@
+/// Pratinjau halaman web yang sedang dibuat agent, dipotret browser tanpa jendela.
+namespace crossmatch
+
+/// Halaman yang ingin dilihat pengguna. `page` kosong berarti dicari sendiri di `folder`.
+@derive(Eq)
+pub struct Look { folder: str, page: str }
+
+/// Potret terakhir. `rev` naik setiap kali berganti.
+pub struct Shot {
+    rev: u64,
+    look: Look,
+    /// Berkas atau alamat yang dipotret.
+    page: str,
+    at: i64,
+    problem: str,
+    w: u64,
+    h: u64,
+    rgba: Vec<u8>,
+}
+
+pub fn no_shot() -> Shot { Shot { rev: 0, look: Look { folder: "", page: "" }, page: "", at: 0, problem: "", w: 0, h: 0, rgba: [] } }
+
+/// Ukuran potret yang ditampilkan: dua kali ukuran di panel, supaya tajam di layar rapat.
+pub const SHOT_W: u64 = 1072
+pub const SHOT_H: u64 = 670
+
+/// Alamat web, bukan berkas di folder.
+pub fn is_address(page: str) -> bool { page.starts_with("http://") || page.starts_with("https://") }
+
+/// `text` dari pengguna sebagai alamat atau berkas HTML di dalam folder; `.None` jika bukan
+/// keduanya. Berkas lain ditolak karena halaman ini juga bisa dibuka di Windows dengan satu klik.
+pub fn clean_page(text: str) -> Option<str> {
+    let page = printable(text).trim().clone()
+    if page.is_empty() { return .Some("") }
+    if page.contains(" ") && (is_address(page) || page.starts_with("localhost")) { return .None }
+    if is_address(page) { return .Some(page) }
+    if page.starts_with("localhost") || page.starts_with("127.0.0.1") { return .Some("http://$page") }
+    if page.starts_with("/") || page.contains("\\") || page.contains(":") || page.split("/").any({ p => p == ".." }) { return .None }
+    if page.ends_with(".html") || page.ends_with(".htm") { .Some(page) } else { .None }
+}
+
+/// Tempat halaman utama biasanya berada.
+priv const HOMES: [str; 6] = ["index.html", "public/index.html", "dist/index.html", "build/index.html", "src/index.html", "docs/index.html"]
+
+/// Berkas HTML yang dipotret jika pengguna tidak memilih; kosong jika tidak ada.
+pub fn find_page(folder: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    for p in HOMES { if std.sys.Fs.exists(std.path.join(folder, p)) ?? false { return p.clone() } }
+    // Tanpa halaman utama, yang terakhir diubah.
+    let found = output_of_sh(FILES_BY_TIME, folder)
+    for line in found.lines() { if line.ends_with(".html") || line.ends_with(".htm") { return line.clone() } }
+    ""
+}
+
+/// Berkas di folder selain yang bukan buatan agent.
+priv const FILES_BY_TIME: str = "find . -maxdepth 5 \\( -name .git -o -name node_modules -o -name .crossmatch \\) -prune -o -type f -name '*.htm*' -printf '%T@ %P\\n' | sort -rn | head -n 20 | cut -d' ' -f2-"
+priv const STAMP: str = "find . \\( -name .git -o -name node_modules -o -name .crossmatch \\) -prune -o -type f -printf '%T@ %s %P\\n' | sort | cksum"
+
+priv fn output_of_sh(script: str, folder: str) -> str needs { std.sys.Process, std.sys.Clock } {
+    let cmd = std.sys.argv_command(["sh", "-c", script.clone()])
+    cmd.cwd = folder.clone()
+    let run = run_agent(cmd, 10_000_000_000, { => false }) catch { std.sys.IoError { .. } => return "" }
+    run.stdout
+}
+
+/// Memotret halaman di Windows. Profilnya terpisah dari browser pengguna, jadi halaman yang dibuat
+/// agent tidak melihat login atau cookie apa pun. Alamatnya dikirim sebagai base64. Hasilnya piksel
+/// mentah BGRA seukuran `SHOT_W` x `SHOT_H`, jadi Crossmatch tidak perlu pembaca gambar.
+priv const SHOOT: str = """
+$$ErrorActionPreference = 'Stop'
+function Plain($$x) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($$x)) }
+$$page = ([Uri](Plain 'PAGE')).AbsoluteUri
+if ($$page -notmatch '^(https?|file)://') { exit 2 }
+if ('MODE' -eq 'open') { Start-Process $$page; exit }
+$$app = @("$${env:ProgramFiles(x86)}\\Microsoft\\Edge\\Application\\msedge.exe", "$$env:ProgramFiles\\Microsoft\\Edge\\Application\\msedge.exe", "$$env:ProgramFiles\\Google\\Chrome\\Application\\chrome.exe") | Where-Object { Test-Path $$_ } | Select-Object -First 1
+if (-not $$app) { exit 3 }
+$$box = Join-Path $$env:TEMP 'crossmatch-pratinjau'
+New-Item -ItemType Directory -Force $$box | Out-Null
+$$shot = Join-Path $$box 'halaman.png'
+Remove-Item $$shot -ErrorAction SilentlyContinue
+$$list = '--headless=new', '--disable-gpu', '--no-first-run', '--disable-extensions', '--disable-sync', '--hide-scrollbars', '--window-size=1280,800', '--virtual-time-budget=3000', "--user-data-dir=`"$$box\\profil`"", "--screenshot=`"$$shot`"", "`"$$page`""
+$$p = Start-Process $$app -ArgumentList $$list -PassThru -WindowStyle Hidden
+if (-not $$p.WaitForExit(20000)) { $$p.Kill(); exit 4 }
+if (-not (Test-Path $$shot)) { exit 5 }
+Add-Type -AssemblyName System.Drawing
+$$from = New-Object Drawing.Bitmap $$shot
+$$to = New-Object Drawing.Bitmap WIDTH, HEIGHT, ([Drawing.Imaging.PixelFormat]::Format32bppArgb)
+$$pen = [Drawing.Graphics]::FromImage($$to)
+$$pen.InterpolationMode = 'HighQualityBicubic'
+$$pen.PixelOffsetMode = 'HighQuality'
+$$pen.DrawImage($$from, 0, 0, WIDTH, HEIGHT)
+$$bits = $$to.LockBits((New-Object Drawing.Rectangle 0, 0, WIDTH, HEIGHT), 'ReadOnly', 'Format32bppArgb')
+$$raw = New-Object byte[] (WIDTH * HEIGHT * 4)
+[Runtime.InteropServices.Marshal]::Copy($$bits.Scan0, $$raw, 0, $$raw.Length)
+[IO.File]::WriteAllBytes((Plain 'OUT'), $$raw)
+"""
+
+priv fn coded(text: str) -> str {
+    let raw = std.bytes.of_str(text)
+    std.enc.base64_str(raw.view_of(), .Standard)
+}
+
+/// Skrip Windows untuk `page`; `mode` "open" membukanya di browser pengguna.
+pub fn page_script(page: str, out: str, mode: str) -> str {
+    // Ukuran dan mode lebih dulu, karena base64 bisa kebetulan memuat hurufnya.
+    SHOOT.replace("'MODE'", "'$mode'").replace("WIDTH", "$SHOT_W").replace("HEIGHT", "$SHOT_H").replace("'PAGE'", "'${coded(page)}'").replace("'OUT'", "'${coded(out)}'")
+}
+
+priv fn windows_path(path: str) -> str needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    run_agent(std.sys.argv_command(["wslpath", "-w", path.clone()]), 5_000_000_000, { => false })?.stdout.trim().clone()
+}
+
+priv fn powershell(script: str, cancelled: || -> bool) -> End needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    run_agent(std.sys.argv_command([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", script.clone()]), 40_000_000_000, { => cancelled() })?.end
+}
+
+/// Alamat `page` untuk browser Windows.
+priv fn target_of(look: Look, page: str) -> str needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    if is_address(page) { page.clone() } else { windows_path(std.path.join(look.folder, page))? }
+}
+
+/// Membuka halaman di browser pengguna.
+pub fn open_page(look: Look, cancelled: || -> bool) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let page = if look.page.is_empty() { find_page(look.folder) } else { look.page.clone() }
+    if page.is_empty() { return }
+    let _ = powershell(page_script(target_of(look, page)?, "", "open"), { => cancelled() })?
+}
+
+/// Memotret `look`. Hasil sementaranya ditulis ke folder data.
+pub fn shoot(look: Look, data: str, now: i64, cancelled: || -> bool) -> Shot needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let shot = no_shot()
+    shot.look = look.clone()
+    shot.at = now
+    if !(std.sys.Fs.exists(POWERSHELL) ?? false) {
+        shot.problem = "Pratinjau baru tersedia di Windows lewat WSL."
+        return shot
+    }
+    shot.page = if look.page.is_empty() { find_page(look.folder) } else { look.page.clone() }
+    if shot.page.is_empty() {
+        shot.problem = "Belum ada berkas HTML di sini. Kalau situsnya berjalan di server, tulis alamatnya di atas."
+        return shot
+    }
+    if !is_address(shot.page) && !(std.sys.Fs.exists(std.path.join(look.folder, shot.page)) ?? false) {
+        shot.problem = "${shot.page} belum ada."
+        return shot
+    }
+    let out = std.path.join(data, "pratinjau.raw")
+    shot.problem = try {
+        let end = powershell(page_script(target_of(look, shot.page)?, "${windows_path(data)?}\\pratinjau.raw", "shot"), { => cancelled() })?
+        match end {
+            .Exited { exit: .Code { code: 0 } } => {
+                let raw = std.sys.Fs.read(out)?
+                if raw.len() != SHOT_W * SHOT_H * 4 { "Gambarnya tidak lengkap." } else {
+                    for i in 0..SHOT_W * SHOT_H {
+                        let blue = raw[i * 4]
+                        raw[i * 4] = raw[i * 4 + 2]
+                        raw[i * 4 + 2] = blue
+                    }
+                    shot.w = SHOT_W
+                    shot.h = SHOT_H
+                    shot.rgba = raw
+                    ""
+                }
+            }
+            .Exited { exit: .Code { code: 3 } } => "Edge atau Chrome tidak ditemukan di Windows.",
+            .Exited { exit: .Code { code: 4 } } | .TimedOut => "Halamannya terlalu lama dimuat.",
+            _ => "Halamannya tidak bisa dipotret. Kalau memakai server, pastikan servernya berjalan.",
+        }
+    } catch {
+        std.sys.IoError { path, .. } => "Gagal membaca atau menjalankan: $path",
+    }
+    shot
+}
+
+/// Jeda memeriksa perubahan, dan jeda mencoba lagi alamat atau halaman yang gagal.
+priv const LOOK_EVERY_MS: i64 = 900
+priv const RETRY_NS: u64 = 5_000_000_000
+
+/// Memotret ulang `desk.look` setiap kali isi foldernya berubah, sampai jendela ditutup. Selama
+/// panelnya tertutup, tidak ada yang dijalankan.
+pub fn watch_page(desk: Desk, data: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    let seen = ""
+    let last: Option<Look> = .None
+    let at: u64 = 0
+    let settled = true
+    while !desk.closing.load(.Acquire) {
+        std.sys.Clock.sleep(std.time.millis(LOOK_EVERY_MS))
+        let .Some(look) = desk.look.with { l => l.clone() } else {
+            last = .None
+            continue
+        }
+        let stamp = output_of_sh(STAMP, look.folder)
+        let now = std.sys.Clock.now()
+        let same = last == .Some(look.clone()) && stamp == seen
+        // Server pengembangan butuh waktu setelah berkasnya berubah, jadi alamat dipotret dua kali.
+        if same && (settled || now - at < RETRY_NS) { continue }
+        let shot = shoot(look, data, unix_now(), { => desk.closing.load(.Acquire) })
+        settled = shot.problem.is_empty() && (same || !is_address(shot.page))
+        last = .Some(look)
+        seen = stamp
+        at = std.sys.Clock.now()
+        desk.shot.with { mut s =>
+            shot.rev = s.rev + 1
+            s = shot.clone()
+        }
+    }
+}

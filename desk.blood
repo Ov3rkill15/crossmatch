@@ -43,6 +43,10 @@ pub enum Request {
     Chart,
     /// Memakai `command` untuk memeriksa kecocokan di proyek yang ditampilkan; kosong berarti bawaan.
     SetCheck { command: str },
+    /// Berkas atau alamat untuk pratinjau; kosong berarti dicari sendiri.
+    SetPage { page: str },
+    /// Membuka halaman pratinjau di browser pengguna.
+    OpenPage { look: Look },
     /// Menyimpan persona `agent` di proyek `repo`; kosong berarti dihapus.
     SetPersona { repo: str, agent: Agent, text: str },
 }
@@ -116,6 +120,7 @@ pub struct Board {
     /// Perintah pemeriksaan pilihan pengguna, dan saran untuk proyek ini.
     check: str,
     suggested: str,
+    page: str,
     personas: Vec<Persona>,
     atlas: Option<Atlas>,
     branch: str,
@@ -130,7 +135,7 @@ pub struct Board {
 
 /// `Board` kosong untuk `repo`.
 pub fn empty_board(repo: str) -> Board {
-    Board { rev: 0, places: [], repo: repo.clone(), plain: false, crews: [], fit: .None, check: "", suggested: "", personas: [], atlas: .None, branch: "", chats: [], pending: [], doing: [], detail: .None, notes: [], notice: "" }
+    Board { rev: 0, places: [], repo: repo.clone(), plain: false, crews: [], fit: .None, check: "", suggested: "", page: "", personas: [], atlas: .None, branch: "", chats: [], pending: [], doing: [], detail: .None, notes: [], notice: "" }
 }
 
 /// Giliran `id` di proyek ke-`room`; tiap proyek punya nomor giliran sendiri.
@@ -158,7 +163,7 @@ enum Event {
 
 /// Pekerjaan sampingan yang tidak boleh menahan juru tulis.
 @derive(Eq)
-enum Errand { PickProject, Check { agent: Agent }, Chart { room: u64, repo: str, env: Option<Vec<str>>, notes: Vec<str> } }
+enum Errand { PickProject, OpenPage { look: Look }, Check { agent: Agent }, Chart { room: u64, repo: str, env: Option<Vec<str>>, notes: Vec<str> } }
 
 /// Bagian yang dipakai bersama oleh jendela, juru tulis, dan pekerja.
 pub struct Desk {
@@ -175,6 +180,9 @@ pub struct Desk {
     /// Kabar untuk notifikasi, dan apakah pengguna sedang memakai jendelanya.
     alerts: std.sync.Channel<Alert>,
     focused: std.sync.Atomic<bool>,
+    /// Halaman yang panelnya sedang terbuka, dan potret terakhirnya.
+    look: std.sync.Mutex<Option<Look>>,
+    shot: std.sync.Mutex<Shot>,
 }
 
 /// Meja kosong untuk `repo`.
@@ -189,12 +197,14 @@ pub fn new_desk(repo: str) -> Desk {
         closing: std.sync.Atomic.new(false),
         alerts: std.sync.Channel.new<Alert>(0),
         focused: std.sync.Atomic.new(false),
+        look: std.sync.Mutex.new<Option<Look>>(.None),
+        shot: std.sync.Mutex.new(no_shot()),
     }
 }
 
 /// Melepas `desk` setelah juru tulis dan semua pekerja selesai.
 pub fn release_desk(move desk: Desk) {
-    let Desk { inbox, works, errands, board, watched, stopped, closing: _, alerts, focused: _ } = move desk
+    let Desk { inbox, works, errands, board, watched, stopped, closing: _, alerts, focused: _, look, shot } = move desk
     std.sync.Channel.release(move inbox)
     std.sync.Channel.release(move works)
     std.sync.Channel.release(move errands)
@@ -202,6 +212,8 @@ pub fn release_desk(move desk: Desk) {
     let _ = std.sync.Mutex.into_inner(move board)
     let _ = std.sync.Mutex.into_inner(move watched)
     let _ = std.sync.Mutex.into_inner(move stopped)
+    let _ = std.sync.Mutex.into_inner(move look)
+    let _ = std.sync.Mutex.into_inner(move shot)
 }
 
 /// Mengirim `request` ke juru tulis.
@@ -247,6 +259,9 @@ pub fn run_errands(desk: Desk, data: str, zone: i64) needs { std.sys.Process, st
                 }
                 let _ = desk.inbox.try_send(.Charted { room, atlas })
             }
+            .OpenPage { look } => open_page(look, { => desk.closing.load(.Acquire) }) catch {
+                std.sys.IoError { path, .. } => { let _ = desk.inbox.try_send(.Trouble { text: "gagal menjalankan $path" }) }
+            },
             .PickProject => {
                 let problem = try {
                     if pick_project({ => desk.closing.load(.Acquire) })? is .Some(repo) { ask(desk, .Visit { repo }) }
@@ -299,13 +314,17 @@ struct Room {
     /// Perintah pemeriksaan pilihan pengguna, dan saran untuk proyek ini.
     check: str,
     suggested: str,
+    page: str,
     personas: Vec<Persona>,
     atlas: Option<Atlas>,
 }
 
+/// Berkas pilihan halaman pratinjau di folder data.
+priv const PAGES: str = "pratinjau"
+
 priv fn new_room(index: u64, repo: str, plain: bool, data: str) -> Room needs { std.sys.Fs } {
     let check = if plain { "" } else { load_check(data, repo) }
-    Room { index, repo: repo.clone(), plain, ready: false, active: Map.new(), waiting: [], busy: [], doing: [], opened: .None, review: .None, notice: "", tasks: [], turns: 0, fit: .None, check, suggested: "", personas: load_personas(data, repo), atlas: .None }
+    Room { index, repo: repo.clone(), plain, ready: false, active: Map.new(), waiting: [], busy: [], doing: [], opened: .None, review: .None, notice: "", tasks: [], turns: 0, fit: .None, check, suggested: "", page: load_setting(data, PAGES, repo), personas: load_personas(data, repo), atlas: .None }
 }
 
 /// Folder kerja giliran di chat `task`.
@@ -366,6 +385,14 @@ pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { s
                 c.rooms[at].check = load_check(c.data, repo)
                 c.rooms[at].fit = .None
                 c.rooms[at].turns += 1
+                publish(desk, c)
+            }
+            .Ask { request: .OpenPage { look } } => { let _ = desk.errands.try_send(.OpenPage { look }) }
+            .Ask { request: .SetPage { page } } => {
+                let at = c.shown
+                let repo = c.rooms[at].repo.clone()
+                save_setting(c.data, PAGES, repo, page) catch { std.sys.IoError { path, .. } => tell(desk, "Halaman pratinjau tidak tersimpan: $path") }
+                c.rooms[at].page = load_setting(c.data, PAGES, repo)
                 publish(desk, c)
             }
             .Ask { request: .SetPersona { repo: to, agent, text } } => {
@@ -500,6 +527,7 @@ priv fn publish(desk: Desk, c: Clerk) {
         b.fit = c.rooms[c.shown].fit.clone()
         b.check = c.rooms[c.shown].check.clone()
         b.suggested = c.rooms[c.shown].suggested.clone()
+        b.page = c.rooms[c.shown].page.clone()
         b.personas = c.rooms[c.shown].personas.clone()
         b.doing = c.rooms[c.shown].doing.clone()
         b.atlas = c.rooms[c.shown].atlas.clone()
@@ -701,7 +729,7 @@ priv fn answer(desk: Desk, mut c: Room, move request: Request, crews: Vec<Crew>)
                 desk.stopped.with { mut list => list.push(Ticket { room: c.index, id: b.id }) }
             }
         }
-        .Visit { .. } | .AddProject | .UseModel { .. } | .CheckUsage | .Chart | .SetCheck { .. } | .SetPersona { .. } => {}
+        .Visit { .. } | .AddProject | .UseModel { .. } | .CheckUsage | .Chart | .SetCheck { .. } | .SetPersona { .. } | .SetPage { .. } | .OpenPage { .. } => {}
         .Remove { task } => {
             idle(c, task)?
             c.review = .None

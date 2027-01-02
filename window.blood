@@ -33,6 +33,9 @@ pub enum Act {
     /// Mengubah perintah pemeriksaan yang belum disimpan.
     CheckText { text: str },
     SaveCheck,
+    /// Mengubah halaman pratinjau yang belum disimpan.
+    PageText { text: str },
+    SavePage,
     /// Menulis persona agent di kotak pesan.
     EditPersona { agent: Agent },
     Send { request: Request },
@@ -62,7 +65,10 @@ pub enum Todo {
 
 /// Isi panel kanan.
 @derive(Eq, Copy)
-pub enum Tab { Changes, Fits, Notes, Crew }
+pub enum Tab { Changes, Fits, Notes, Crew, Preview }
+
+/// Potret di panel Pratinjau; `raw` 0 berarti belum ada gambarnya.
+pub struct Picture { look: Look, page: str, at: i64, problem: str, image: ui.ImageId }
 
 /// Catatan yang sedang diubah; `id` 0 berarti catatan baru.
 @derive(Eq)
@@ -86,6 +92,9 @@ pub struct Pane {
     /// Perintah pemeriksaan yang sedang diubah.
     checking: Option<str>,
     casting: Option<Casting>,
+    /// Halaman pratinjau yang sedang diubah, dan potret terakhirnya.
+    paging: Option<str>,
+    picture: Option<Picture>,
     /// Pesan lama di chat yang terbuka ikut ditampilkan.
     older: bool,
     map: MapView,
@@ -105,7 +114,7 @@ pub struct Pane {
 
 /// Jendela kosong untuk `repo`.
 pub fn new_pane(repo: str) -> Pane {
-    Pane { draft: new_draft(), hushed: false, query: .None, tab: .Changes, picking: .None, merged: true, editing: .None, checking: .None, casting: .None, older: false, map: MapView {}, board: empty_board(repo), framed: false, maximized: false, faces: Faces {}, art: Map.new(), now: 0, zone: 0, step: 0 }
+    Pane { draft: new_draft(), hushed: false, query: .None, tab: .Changes, picking: .None, merged: true, editing: .None, checking: .None, casting: .None, paging: .None, picture: .None, older: false, map: MapView {}, board: empty_board(repo), framed: false, maximized: false, faces: Faces {}, art: Map.new(), now: 0, zone: 0, step: 0 }
 }
 
 /// Menu di atas kotak pesan.
@@ -181,6 +190,7 @@ pub fn choices(s: Pane) -> Vec<Choice> {
         Choice { label: "Buka peta kode", act: .Map { on: true } },
         Choice { label: "Tambah proyek", act: .Send { request: .AddProject } },
     ]
+    if !s.board.plain { all.push(Choice { label: "Pratinjau halaman web", act: .Panel { tab: .Preview } }) }
     if !s.board.plain { all.push(Choice { label: "Atur pemeriksaan kecocokan", act: .Panel { tab: .Fits } }) }
     for a in AGENTS { all.push(Choice { label: "Persona ${agent_label(agent_name(a))}", act: .EditPersona { agent: a } }) }
     if s.board.detail is .Some(d) {
@@ -232,7 +242,7 @@ pub fn react(mut s: Pane, move act: Act) -> Vec<Todo> {
                 uncast(mut s)
                 return [.Focus]
             }
-            if s.editing is .Some(_) { s.editing = .None } else if s.checking is .Some(_) { s.checking = .None } else if menu_of(s) != .Closed { s.hushed = true }
+            if s.editing is .Some(_) { s.editing = .None } else if s.checking is .Some(_) { s.checking = .None } else if s.paging is .Some(_) { s.paging = .None } else if menu_of(s) != .Closed { s.hushed = true }
             []
         }
         .Palette => {
@@ -292,6 +302,15 @@ pub fn react(mut s: Pane, move act: Act) -> Vec<Todo> {
             s.checking = .None
             [.Ask { request: .SetCheck { command } }]
         }
+        .PageText { text } => {
+            s.paging = .Some(text)
+            []
+        }
+        .SavePage => {
+            let .Some(page) = clean_page(s.paging.clone() ?? s.board.page.clone()) else { return [] }
+            s.paging = .None
+            [.Ask { request: .SetPage { page } }]
+        }
         .EditPersona { agent } => {
             let kept = match s.casting { .Some(c) => c.kept.clone(), .None => draft_text(s.draft) }
             s.casting = .Some(Casting { repo: s.board.repo.clone(), agent, kept })
@@ -345,6 +364,16 @@ priv fn selected(s: Pane) -> str {
     let sel = draft_selection(s.draft)
     let text = draft_text(s.draft)
     text[sel.start()..sel.end()].clone()
+}
+
+/// Halaman yang perlu dipotret: di folder kerja chat yang terbuka, atau di proyeknya.
+pub fn look_of(s: Pane) -> Option<Look> {
+    if s.tab != .Preview || s.board.plain || reviewing(s) { return .None }
+    let folder = match s.board.detail {
+        .Some(d) => if d.diff is .Some(_) { worktree_path(s.board.repo, d.task) } else { s.board.repo.clone() },
+        .None => s.board.repo.clone(),
+    }
+    .Some(Look { folder, page: s.board.page.clone() })
 }
 
 /// Kembali dari persona ke pesan yang tadi ditulis.
@@ -406,6 +435,7 @@ pub fn run_desk(data: str, repo: str) -> u8 needs { ui.WindowHost, Frame, Paint,
         let helper = fork { run_errands(desk, data, zone) }
         let watcher = fork { watch_fit(desk, queue) }
         let bell = fork { ring(desk) }
+        let eye = fork { watch_page(desk, data) }
         let team = fork { std.tasks.for_n_unordered(MAX_PARALLEL, MAX_PARALLEL) { _ => work(desk) } }
         code = show_pane(desk, signals, data, repo, framed, zone)
         // Pekerja menghentikan agent-nya, mencatat hasilnya, lalu juru tulis selesai.
@@ -417,6 +447,7 @@ pub fn run_desk(data: str, repo: str) -> u8 needs { ui.WindowHost, Frame, Paint,
         helper.join()
         bell.join()
         watcher.join()
+        eye.join()
         std.sync.Channel.close(desk.inbox)
         clerk.join()
     }
@@ -454,6 +485,9 @@ priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: s
     let todo: Vec<Todo> = [.Focus]
     let opened = false
     let turned: u64 = 0
+    let shown: u64 = 0
+    // Gambar sebelumnya baru dilepas setelah gambar berikutnya tampil.
+    let stale: u64 = 0
     loop {
         if try { std.sys.Signals.wait(signals, .Some(0))? is .Some(_) } catch { std.sys.IoError { .. } => true } { return 0 }
         let fresh = desk.board.with { b => if b.rev != pane.board.rev { Option<Board>.Some(b.clone()) } else { Option<Board>.None } }
@@ -462,10 +496,25 @@ priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: s
             if b.repo != pane.board.repo {
                 pane.editing = .None
                 pane.checking = .None
+                pane.paging = .None
             }
             pane.board = b
             if opened { let _ = load_emoji(mut pane.art, pane.board, r.window_handle(ui.app.MAIN)) }
             r.invalidate_all()
+        }
+        let want = look_of(pane)
+        desk.look.with { mut l => if l != want { l = want } }
+        if opened {
+            let next = desk.shot.with { s => if s.rev != shown { Option<Shot>.Some(s.clone()) } else { Option<Shot>.None } }
+            if move next is .Some(s) {
+                shown = s.rev
+                let host = r.window_handle(ui.app.MAIN)
+                if stale != 0 { let _ = ui.WindowHost.release_image(host, stale) }
+                stale = match pane.picture { .Some(p) => p.image.raw.to_u64(), .None => 0 }
+                let raw: u64 = if s.rgba.is_empty() { 0 } else { ui.WindowHost.image(host, 0, s.rgba, s.w, s.h) }
+                pane.picture = .Some(Picture { look: s.look.clone(), page: s.page.clone(), at: s.at, problem: s.problem.clone(), image: ui.ImageId { raw: raw.to_u32() } })
+                r.invalidate_all()
+            }
         }
         if pane.framed && (Frame.maximized() == 1) != pane.maximized {
             pane.maximized = !pane.maximized

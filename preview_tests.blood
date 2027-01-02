@@ -1,0 +1,44 @@
+namespace crossmatch
+
+test "halaman pratinjau hanya berkas HTML di dalam folder atau alamat web" {
+    assert clean_page("") == .Some("") && clean_page(" promo/index.html ") == .Some("promo/index.html")
+    assert clean_page("localhost:3000") == .Some("http://localhost:3000")
+    assert clean_page("https://contoh.test/a") == .Some("https://contoh.test/a")
+    for bad in ["../rahasia.html", "/etc/a.html", "a.exe", "file:///c/a.html", "C:\\a.html", "http://a b", "javascript:x.html"] { assert clean_page(bad) is .None }
+}
+
+test "alamat tidak bisa menjadi bagian skrip pratinjau" {
+    let script = page_script("http://x/'; calc; '", "OUT 'MODE'", "shot")
+    assert !script.contains("calc") && script.contains("'shot' -eq 'open'") && !script.contains("'PAGE'")
+}
+
+test "halaman utama didahulukan, lalu yang terakhir diubah" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
+        defer tmp.close_quiet()
+        let folder = tmp.path().clone()
+        assert find_page(folder).is_empty()
+        std.sys.Fs.make_dir_all(std.path.join(folder, "node_modules"))?
+        std.sys.write_text(std.path.join(folder, "node_modules/x.html"), "x")?
+        assert find_page(folder).is_empty()
+        std.sys.write_text(std.path.join(folder, "promo satu.html"), "x")?
+        assert find_page(folder) == "promo satu.html"
+        std.sys.Fs.make_dir_all(std.path.join(folder, "public"))?
+        std.sys.write_text(std.path.join(folder, "public/index.html"), "x")?
+        assert find_page(folder) == "public/index.html"
+    }
+}
+
+test "halaman disimpan per proyek dan alamat yang salah tidak dikirim" {
+    let s = pane_with(.None, 0)
+    let _ = react(mut s, .Panel { tab: .Preview })
+    assert look_of(s) == .Some(Look { folder: worktree_path("/repo", "coba"), page: "" })
+    let _ = react(mut s, .PageText { text: "../x.html" })
+    assert react(mut s, .SavePage).is_empty() && s.paging is .Some(_)
+    let _ = react(mut s, .PageText { text: "localhost:3000" })
+    assert react(mut s, .SavePage) == [.Ask { request: .SetPage { page: "http://localhost:3000" } }]
+    s.board.detail = .None
+    assert look_of(s) == .Some(Look { folder: "/repo", page: "" })
+    let _ = react(mut s, .Panel { tab: .Notes })
+    assert look_of(s) is .None
+}

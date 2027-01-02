@@ -182,6 +182,7 @@ priv fn draw_side(s: Pane, mut v: ui.View<Act>) {
         if !s.board.plain {
             let files = match s.board.detail { .Some(d) => match d.diff { .Some(x) => x.len(), .None => 0 }, .None => 0 }
             side_link(mut v, f, "map", "Peta kode", "", s.map.open, .Map { on: !s.map.open })
+            side_link(mut v, f, "preview", "Pratinjau", "", s.tab == .Preview, .Panel { tab: .Preview })
             side_link(mut v, f, "changes", "Perubahan", "$files", s.tab == .Changes, .Panel { tab: .Changes })
         }
     }
@@ -243,7 +244,10 @@ pub fn short(text: str, max: u64) -> str {
 }
 
 /// Lebar panel kanan. Saat meninjau, panelnya melebar supaya perubahan yang akan disetujui terbaca.
-priv fn dock_width(s: Pane) -> f32 { if reviewing(s) { 600.0 } else { 372.0 } }
+priv fn dock_width(s: Pane) -> f32 { if reviewing(s) { 600.0 } else if s.tab == .Preview && !s.board.plain { 560.0 } else { 372.0 } }
+
+/// Panel kanannya lebar, jadi percakapannya sempit.
+priv fn tight(s: Pane) -> bool { dock_width(s) > 372.0 }
 
 /// Lebar tulisan di percakapan: sisa jendela di antara kedua panel, tanpa jarak dan garis agent.
 priv fn talk_width(s: Pane, mut v: ui.View<Act>) -> f32 {
@@ -308,7 +312,7 @@ priv fn draw_member(s: Pane, name: str, mut v: ui.View<Act>) {
     for t in s.board.pending {
         if t.agent != name { continue }
         if t.status == "berjalan" {
-            state = "Bekerja ${span_text(s.now - t.started_at)}"
+            state = if tight(s) { span_text(s.now - t.started_at) } else { "Bekerja ${span_text(s.now - t.started_at)}" }
             busy = true
         } else if !busy {
             state = "Menunggu giliran"
@@ -319,7 +323,7 @@ priv fn draw_member(s: Pane, name: str, mut v: ui.View<Act>) {
         if parse_agent(name) is .Some(a) { v.on_click(.Models { agent: a }) }
         avatar(mut v, f, "face", name, busy, s.step)
         v.col("words", ui.Box { w: .Fill }) { mut v =>
-            say(mut v, "name", if reviewing(s) { short_label(name) } else { agent_label(name) }, 14.0, f.semi, INK)
+            say(mut v, "name", if tight(s) { short_label(name) } else { agent_label(name) }, 14.0, f.semi, INK)
             say(mut v, "state", state, 12.5, f.regular, SOFT)
         }
     }
@@ -558,9 +562,9 @@ priv fn draw_composer(s: Pane, mut v: ui.View<Act>) {
                 return
             }
             v.row("bar", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
-                quiet(mut v, f, "agent", "@ Agent", .Put { text: if text.is_empty() || text.ends_with(" ") || text.ends_with("\n") { "@" } else { " @" } })
+                if !tight(s) { quiet(mut v, f, "agent", "@ Agent", .Put { text: if text.is_empty() || text.ends_with(" ") || text.ends_with("\n") { "@" } else { " @" } }) }
                 if text.is_empty() { quiet(mut v, f, "all", "@ Semua", .Put { text: "@semua " }) }
-                if text.is_empty() { quiet(mut v, f, "slash", "/ Perintah", .Put { text: "/" }) }
+                if text.is_empty() && !tight(s) { quiet(mut v, f, "slash", "/ Perintah", .Put { text: "/" }) }
                 v.space()
                 let names = [ agent_label(agent_name(a)) for a in targets(s) ]
                 say(mut v, "to", if names.len() == AGENTS.len() { "Ke semua agent" } else { "Ke ${std.text.join(names, ", lalu ")}" }, 13.0, f.regular, SOFT)
@@ -636,7 +640,7 @@ priv fn draw_dock(s: Pane, mut v: ui.View<Act>) {
     let tabs = v.style(ui.Style { pad: ui.Insets.xy(8.0, 8.0) })
     let line = v.style(ui.Style { bg: .Some(LINE) })
     // Yang akan disetujui selalu terlihat, dan chat biasa tidak punya perubahan.
-    let tab: Tab = if reviewing(s) { .Changes } else if s.board.plain && (s.tab == .Changes || s.tab == .Fits) { .Crew } else { s.tab }
+    let tab: Tab = if reviewing(s) { .Changes } else if s.board.plain && (s.tab == .Changes || s.tab == .Fits || s.tab == .Preview) { .Crew } else { s.tab }
     v.col("dock", ui.Box { w: .Fixed { pt: dock_width(s) }, h: .Fill, style: panel }) { mut v =>
         v.spring_size()
         v.row("tabs", ui.Box { style: tabs, gap: 4.0 }) { mut v =>
@@ -646,6 +650,8 @@ priv fn draw_dock(s: Pane, mut v: ui.View<Act>) {
             }
             segment(mut v, f, "t2", "Memori", tab == .Notes, .Panel { tab: .Notes })
             segment(mut v, f, "t3", "Agent", tab == .Crew, .Panel { tab: .Crew })
+            // Di panel yang sempit, tempatnya tidak cukup; pintunya ada di panel kiri.
+            if tab == .Preview { segment(mut v, f, "t5", "Pratinjau", true, .Panel { tab: .Preview }) }
         }
         v.rect("line", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
         match tab {
@@ -653,6 +659,7 @@ priv fn draw_dock(s: Pane, mut v: ui.View<Act>) {
             .Fits => draw_fits(s, mut v),
             .Notes => draw_notes(s, mut v),
             .Crew => draw_crews(s, mut v),
+            .Preview => draw_preview(s, mut v),
         }
     }
 }
@@ -871,6 +878,44 @@ priv fn draw_editing(s: Pane, mut v: ui.View<Act>) {
             button(mut v, f, "save", "Simpan", true, .SaveNote)
             quiet(mut v, f, "cancel", "Batal", .Escape)
         }
+    }
+}
+
+/// Potret halaman yang sedang dibuat di chat ini.
+priv fn draw_preview(s: Pane, mut v: ui.View<Act>) {
+    let f = s.faces
+    let .Some(look) = look_of(s) else { return }
+    let pad = v.style(ui.Style { pad: ui.Insets.all(12.0) })
+    let edge = v.style(ui.Style { border_w: 1.0, border: .Some(if s.paging is .Some(_) { SOFT } else { LINE }), radius: 8.0, pad: ui.Insets.xy(6.0, 2.0) })
+    let text = s.paging.clone() ?? s.board.page.clone()
+    let field = v.style(ui.Style { font: ui.Font.sized(13.0, f.mono), color: .Some(if text.is_empty() { FAINT } else { INK }), caret_ink: .Some(INK), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()) })
+    let frame = v.style(ui.Style { bg: .Some(WELL), border_w: 1.0, border: .Some(LINE), radius: 8.0 })
+    v.scroll("preview", ui.Box { h: .Fill, gap: 10.0, style: pad }) { mut v =>
+        say_wrapped(mut v, "lead", "Halaman di ${if s.board.detail is .Some(_) { "chat ini" } else { "proyek ini" }}, dipotret ulang setiap kali berkasnya berubah.", 13.5, f.regular, SOFT)
+        v.row("edge", ui.Box { style: edge }) { mut v =>
+            v.field("field", "Otomatis, atau tulis misalnya localhost:3000", text, ui.FieldSpec { style: field, font: .Some(ui.Font.sized(13.0, f.mono)) }) { move x => .PageText { text: x } }
+            v.on_key(ui.KeyIn.Enter, ui.Mods {}, .SavePage)
+        }
+        if text.trim() != s.board.page {
+            v.row("bar", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                if clean_page(text) is .Some(_) { button(mut v, f, "save", "Pakai", true, .SavePage) } else { say_wrapped(mut v, "bad", "Harus berkas .html di folder ini atau alamat web", 13.0, f.regular, RED) }
+                quiet(mut v, f, "cancel", "Batal", .Escape)
+            }
+        }
+        let current: Option<Picture> = match s.picture { .Some(p) => if p.look == look { .Some(p.clone()) } else { .None }, .None => .None }
+        if current is .Some(p) {
+            if !p.problem.is_empty() { say_wrapped(mut v, "problem", p.problem, 13.5, f.regular, SOFT) }
+            if p.image.raw != 0 {
+                v.col("frame", ui.Box { style: frame, w: .Fixed { pt: 536.0 } }) { mut v =>
+                    v.image("shot", ui.Size { w: 536.0, h: 335.0 }, p.image)
+                    v.describe_image("Pratinjau ${p.page}")
+                }
+                v.row("foot", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    say_wrapped(mut v, "page", "${p.page}, ${clock_text(p.at, s.zone)}", 12.5, f.mono, SOFT)
+                    button(mut v, f, "open", "Buka di browser", false, .Send { request: .OpenPage { look: look.clone() } })
+                }
+            }
+        } else { say(mut v, "wait", "Memotret halaman…", 13.5, f.regular, FAINT) }
     }
 }
 

@@ -52,30 +52,34 @@ pub struct Bench {
 
 pub fn new_bench(repo: str, env: Option<Vec<str>>, check: str) -> Bench { Bench { repo: repo.clone(), env: env.clone(), check: check.clone(), seen: Map.new(), slow: false } }
 
-priv fn checks_path(data: str) -> str { std.path.join(data, "pemeriksaan") }
-
-/// Perintah pemeriksaan yang dipilih pengguna untuk `repo`; kosong jika belum ada. Disimpan di folder
-/// data, bukan di repo, supaya repo yang diunduh tidak bisa menitipkan perintah.
-pub fn load_check(data: str, repo: str) -> str needs { std.sys.Fs } {
-    for line in (std.sys.Fs.read_text(checks_path(data)) ?? "").lines() {
+/// Setelan `name` untuk `repo` di folder data; kosong jika belum ada.
+pub fn load_setting(data: str, name: str, repo: str) -> str needs { std.sys.Fs } {
+    for line in (std.sys.Fs.read_text(std.path.join(data, name)) ?? "").lines() {
         let parts = line.split("\t")
         if parts.len() == 2 && parts[0] == repo { return parts[1].clone() }
     }
     ""
 }
 
-/// Menyimpan `command` untuk `repo`; kosong berarti kembali ke bawaan.
-pub fn save_check(data: str, repo: str, command: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn save_setting(data: str, name: str, repo: str, value: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if repo.contains("\t") || repo.contains("\n") { fail std.sys.io(.Denied, repo) }
+    let path = std.path.join(data, name)
     let lines: Vec<str> = []
-    for line in (std.sys.Fs.read_text(checks_path(data)) ?? "").lines() {
+    for line in (std.sys.Fs.read_text(path) ?? "").lines() {
         if !line.is_empty() && !line.starts_with("$repo\t") { lines.push("$line\n") }
     }
-    let text = printable(command).replace("\t", " ").replace("\n", " ").trim().clone()
+    let text = printable(value).replace("\t", " ").replace("\n", " ").trim().clone()
     if !text.is_empty() { lines.push("$repo\t$text\n") }
     std.sys.Fs.make_dir_all(data)?
-    std.sys.write_text(checks_path(data), std.text.join(lines, ""))?
+    std.sys.write_text(path, std.text.join(lines, ""))?
 }
+
+/// Perintah pemeriksaan yang dipilih pengguna untuk `repo`; kosong jika belum ada. Disimpan di folder
+/// data, bukan di repo, supaya repo yang diunduh tidak bisa menitipkan perintah.
+pub fn load_check(data: str, repo: str) -> str needs { std.sys.Fs } { load_setting(data, "pemeriksaan", repo) }
+
+/// Menyimpan `command` untuk `repo`; kosong berarti kembali ke bawaan.
+pub fn save_check(data: str, repo: str, command: str) needs { std.sys.Fs } fails { std.sys.IoError } { save_setting(data, "pemeriksaan", repo, command)? }
 
 /// Berkas penanda dan perintah yang biasa dipakai untuk proyeknya.
 priv const SUGGESTIONS: [(str, str); 6] = [
