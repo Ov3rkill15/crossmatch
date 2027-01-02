@@ -184,7 +184,7 @@ pub fn share_page(data: str, turn: u64, now: i64, cancelled: || -> bool) -> Shar
         return out
     }
     // Sisa dari Crossmatch yang mati mendadak.
-    let _ = try { run_agent(std.sys.argv_command(["find", std.path.join(data, "halaman"), "-mindepth", "1", "-mmin", "+1440", "-delete"]), 5_000_000_000, { => false })?.stdout } catch { std.sys.IoError { .. } => "" }
+    let _ = try { run_agent(std.sys.argv_command(["find", std.path.join(data, "halaman"), "-mindepth", "1", "-mmin", "+1440", "-delete"]), 5_000_000_000, { => false })?.stdout } catch { std.sys.IoError { path, .. } => path }
     let folder = std.path.join(shares_dir(data), "$turn")
     out.problem = try {
         std.sys.Fs.make_dir_all(folder)?
