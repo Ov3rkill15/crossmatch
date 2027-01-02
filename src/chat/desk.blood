@@ -333,6 +333,8 @@ struct Room {
     /// Urutannya di `Clerk.rooms`.
     index: u64,
     repo: str,
+    /// Tempat isi folder kerjanya, atau "" jika di dalam proyeknya.
+    far: str,
     plain: bool,
     /// Riwayatnya sudah disiapkan.
     ready: bool,
@@ -365,7 +367,7 @@ priv const PAGES: str = "pratinjau"
 
 priv fn new_room(index: u64, repo: str, plain: bool, data: str) -> Room needs { std.sys.Fs } {
     let check = if plain { "" } else { load_check(data, repo) }
-    Room { index, repo: repo.clone(), plain, ready: false, active: Map.new(), waiting: [], busy: [], doing: [], opened: .None, review: .None, notice: "", tasks: [], turns: 0, fit: .None, check, suggested: "", page: load_setting(data, PAGES, repo), personas: load_personas(data, repo), carried: nothing_carried(), trust: load_setting(data, TRUST, repo), kit: no_kit(), ready_by: parse_ready(load_setting(data, READY, repo)), atlas: .None }
+    Room { index, repo: repo.clone(), far: if plain { "" } else { far_home(data, repo) }, plain, ready: false, active: Map.new(), waiting: [], busy: [], doing: [], opened: .None, review: .None, notice: "", tasks: [], turns: 0, fit: .None, check, suggested: "", page: load_setting(data, PAGES, repo), personas: load_personas(data, repo), carried: nothing_carried(), trust: load_setting(data, TRUST, repo), kit: no_kit(), ready_by: parse_ready(load_setting(data, READY, repo)), atlas: .None }
 }
 
 /// Folder kerja giliran di chat `task`.
@@ -690,7 +692,7 @@ priv fn dispatch(desk: Desk, mut c: Room, queue: AgentQueue, crews: Vec<Crew>) n
             let before = if c.plain { "" } else { snapshot(open_worktree(c.repo, w.task)?)? }
             // Halaman yang dibagikan berisi tulisan orang lain, jadi giliran itu tidak boleh mengubah apa pun.
             let access: Access = if c.plain || !w.page.file.is_empty() { .Read } else { .Edit }
-            let folder = folder_of(c, w.task)
+            let folder = real_folder(folder_of(c, w.task))
             let english = desk.english.load(.Acquire)
             // Diperiksa di folder kerjanya sendiri, karena agent bisa saja mengubah berkasnya.
             let carried = if c.plain { nothing_carried() } else { carried_in(c.repo, folder, before)? }
@@ -783,7 +785,7 @@ priv fn send(mut c: Room, chat: Option<str>, text: str, agents: Vec<Agent>, page
             fail GitError { message: t("chat ini sedang dikerjakan oleh Crossmatch lain", "another Crossmatch is working on this chat") }
         }
     }
-    if !c.plain && !std.sys.Fs.exists(worktree_path(c.repo, task))? { let _ = create_worktree(c.repo, task)? }
+    if !c.plain && !std.sys.Fs.exists(worktree_path(c.repo, task))? { let _ = create_worktree(c.repo, task, c.far)? }
     let first: i64 = 0
     for agent in agents {
         let id = record_start(Job { agent, task: task.clone(), prompt: text.clone() }, unix_now(), process_mark(std.sys.Process.pid()))?

@@ -43,11 +43,11 @@ pub fn run_all(cmds: Vec<std.sys.Command>, limit_ns: u64) -> Vec<Result<AgentRun
 
 /// Membuat worktree untuk semua `jobs`. Jika salah satu gagal, yang sudah dibuat dihapus lagi;
 /// isinya masih sama dengan commit awal.
-pub fn create_worktrees(repo: str, jobs: Vec<Job>) -> Vec<Worktree> needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
+pub fn create_worktrees(repo: str, jobs: Vec<Job>, far: str = "") -> Vec<Worktree> needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
     let trees: Vec<Worktree> = []
     for job in jobs {
         try {
-            trees.push(create_worktree(repo, job.task)?)
+            trees.push(create_worktree(repo, job.task, far)?)
         } catch {
             e => {
                 for tree in trees {

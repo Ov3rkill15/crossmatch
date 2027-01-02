@@ -1,4 +1,5 @@
-/// Satu git worktree dan branch untuk tiap tugas, di `<repo>/.crossmatch/worktrees/<tugas>`.
+/// Satu git worktree dan branch untuk tiap tugas, di `<repo>/.crossmatch/worktrees/<tugas>`. Untuk
+/// proyek di drive Windows, isinya di disk Linux dan di sana hanya ada tautan ke isinya.
 namespace crossmatch
 
 /// Git menolak perintah; `message` adalah pesannya.
@@ -29,6 +30,16 @@ pub fn valid_task(task: str) -> bool {
 /// Folder worktree `task` di `repo`.
 pub fn worktree_path(repo: str, task: str) -> str { std.path.join(repo, ".crossmatch/worktrees/$task") }
 
+/// Tempat isi folder kerja untuk `repo` di drive Windows, atau "" jika tetap di dalam `repo`. WSL
+/// membuka berkas di drive Windows jauh lebih lambat daripada di disknya sendiri.
+pub fn far_home(data: str, repo: str) -> str {
+    if data.is_empty() || !repo.starts_with("/mnt/") || repo.len() < 7 || repo.byte(6) != '/' { return "" }
+    "$data/folder-kerja$repo/.chat"
+}
+
+/// Folder yang sebenarnya jika `path` adalah tautan dari `create_worktree`.
+pub fn real_folder(path: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_link(path) ?? path.clone() }
+
 /// Branch milik `task`.
 pub fn task_branch(task: str) -> str { "crossmatch/$task" }
 
@@ -43,16 +54,43 @@ pub fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { st
     out.stdout
 }
 
-/// Membuat worktree baru untuk `task` dari commit HEAD `repo`. Gagal jika tugas itu sudah ada.
-pub fn create_worktree(repo: str, task: str) -> Worktree needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
+/// Membuat worktree baru untuk `task` dari commit HEAD `repo`. Gagal jika tugas itu sudah ada. Isinya
+/// di folder `far` jika tidak kosong.
+pub fn create_worktree(repo: str, task: str, far: str = "") -> Worktree needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
     if !valid_task(task) { fail GitError { message: t("nama tugas tidak valid: $task", "invalid task name: $task") } }
     let base = git(repo, ["rev-parse", "--verify", "HEAD"])?.trim()
     std.sys.Fs.make_dir_all(std.path.join(repo, ".crossmatch"))?
     std.sys.write_text(std.path.join(repo, ".crossmatch/.gitignore"), "*\n")?
     let path = worktree_path(repo, task)
     let branch = task_branch(task)
-    let _ = git(repo, ["worktree", "add", "--quiet", "-b", branch.clone(), path.clone(), base.clone()])?
+    let place = if far.is_empty() { path.clone() } else { far_place(far, path, task) }
+    try {
+        let _ = git(repo, ["worktree", "add", "--quiet", "-b", branch.clone(), place.clone(), base.clone()])?
+    } catch {
+        e => {
+            if place != path { let _ = std.sys.Fs.remove(path) ?? () }
+            fail e
+        }
+    }
     Worktree { path, branch, base }
+}
+
+/// Memasang tautan `path` ke folder baru di `far` dan mengembalikan folder itu. Jika tautannya tidak
+/// bisa dibuat, folder kerjanya tetap di `path`.
+priv fn far_place(far: str, path: str, task: str) -> str needs { std.sys.Fs } {
+    // Folder lama bisa tersisa dari proyek terhapus yang dulu ada di tempat yang sama.
+    let place = std.path.join(far, task)
+    let n: u64 = 2
+    while std.sys.Fs.exists(place) ?? false {
+        place = std.path.join(far, "$task-$n")
+        n += 1
+    }
+    try {
+        std.sys.Fs.make_dir_all(far)?
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.Fs.symlink(place, path)?
+        place.clone()
+    } catch { std.sys.IoError { .. } => path.clone() }
 }
 
 /// Semua perubahan `tree` sejak `base`: yang sudah di-commit, belum di-commit, dan file baru.
@@ -89,7 +127,9 @@ priv fn cleaned(text: str, marks: bool) -> str {
 
 /// Menghapus worktree dan branch `tree`. Git menolak jika ada perubahan yang belum di-commit atau
 /// commit yang belum digabung ke HEAD `repo`.
-pub fn discard_worktree(repo: str, tree: Worktree) needs { std.sys.Process } fails { std.sys.IoError, GitError } {
-    let _ = git(repo, ["worktree", "remove", tree.path.clone()])?
+pub fn discard_worktree(repo: str, tree: Worktree) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
+    let place = real_folder(tree.path)
+    let _ = git(repo, ["worktree", "remove", place.clone()])?
+    if place != tree.path { std.sys.Fs.remove(tree.path)? }
     let _ = git(repo, ["branch", "-d", tree.branch.clone()])?
 }

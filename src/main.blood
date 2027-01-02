@@ -96,10 +96,11 @@ priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, st
 priv fn run_jobs(repo: str, jobs: Vec<Job>, limit: u64) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, GitError, sql.Error } {
     let queue = agent_queue()?
     if queue.bypassed { warn_user(t("peringatan: ${queue_bypassed()}", "warning: ${queue_bypassed()}")) }
-    let trust = load_setting(data_dir(std.sys.Env.var("HOME") ?? ""), TRUST, repo)
+    let data = data_dir(std.sys.Env.var("HOME") ?? "")
+    let trust = load_setting(data, TRUST, repo)
     // Ditolak sebelum ada folder kerja yang dibuat.
     for j in jobs { let _ = held_back(j.agent, agent_command(j.agent, .Edit, "", "", ""), carried_in(repo, repo, "HEAD")?, trust)? }
-    let trees = create_worktrees(repo, jobs)?
+    let trees = create_worktrees(repo, jobs, far_home(data, repo))?
     provide { sql.sqlite.Open(store_path(repo), sql.sqlite.OpenOptions {}) } {
         prepare_store()?
         let ids: Vec<i64> = []

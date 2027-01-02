@@ -117,6 +117,7 @@ crossmatch merge login
 - The fit command you set runs by itself whenever a chat changes. If it runs tests or build scripts, it runs code written by the agents, without a sandbox. The command is stored in `~/.local/share/crossmatch`, never read from the repository, so a cloned project cannot bring its own.
 - A project can carry hooks, MCP servers, and skills that Claude Code and Antigravity run without asking when they are started this way. Crossmatch shows those files when you open the project. Until you allow them, Claude Code runs without them and Antigravity's turns are refused. If a file changes, you are asked again. Codex ignores them by itself in projects you have not trusted in Codex.
 - The setup command for working folders runs without a sandbox, and installing packages can run their scripts. A copied `.env` can be read by the agents. Your choice is stored in `~/.local/share/crossmatch`, never read from the repository.
+- For a project on a Windows drive, new chats keep their working folder on the Linux disk, in `~/.local/share/crossmatch/folder-kerja`, because WSL reads Windows drives slowly. `.crossmatch/worktrees` in the project then holds links to them. Do not delete that data folder while a chat has unmerged work.
 - The queue only covers `blood` calls that agents make through `PATH`. A compiler you start yourself, or one called by its full path, does not wait in the queue.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).

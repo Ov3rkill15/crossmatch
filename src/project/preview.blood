@@ -139,8 +139,8 @@ pub fn powershell(script: str, cancelled: || -> bool) -> AgentRun needs { std.sy
 }
 
 /// Alamat `page` untuk browser Windows.
-priv fn target_of(look: Look, page: str) -> str needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
-    if is_address(page) { page.clone() } else { windows_path(std.path.join(look.folder, page))? }
+priv fn target_of(look: Look, page: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if is_address(page) { page.clone() } else { windows_path(std.path.join(real_folder(look.folder), page))? }
 }
 
 /// Membuka halaman di browser pengguna.

@@ -57,3 +57,38 @@ test "tugas yang sama tidak bisa dibuat dua kali" {
 test "karakter kontrol terminal dibuang" {
     assert printable("a\u{1b}[2Jb\tc\né\u{9b}x\r") == "a[2Jb\tc\néx"
 }
+
+test "folder kerja proyek di drive Windows disimpan di disk Linux" {
+    assert far_home("/home/a/data", "/mnt/d/kerja/toko") == "/home/a/data/folder-kerja/mnt/d/kerja/toko/.chat"
+    for repo in ["/home/a/toko", "/mnt/wslg/toko", "/mnt/d"] { assert far_home("/home/a/data", repo) == "" }
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
+        defer tmp.close_quiet()
+        let repo = std.path.join(tmp.path(), "toko")
+        let far = std.path.join(tmp.path(), "jauh")
+        std.sys.Fs.make_dir_all(repo)?
+        test_repo(repo)?
+        // Sisa proyek lama tidak ditimpa.
+        std.sys.Fs.make_dir_all(std.path.join(far, "tugas"))?
+        std.sys.write_text(std.path.join(far, "tugas/lama.txt"), "lama\n")?
+        let tree = create_worktree(repo, "tugas", far)?
+        assert tree.path == worktree_path(repo, "tugas") && real_folder(tree.path) == std.path.join(far, "tugas-2")
+        std.sys.write_text(std.path.join(tree.path, "a.txt"), "dua\n")?
+        assert worktree_diff(open_worktree(repo, "tugas")?)?.contains("+dua")
+        assert git(repo, ["status", "--porcelain"])? == ""
+        let _ = git(tree.path, ["reset", "--hard", "--quiet"])?
+        discard_worktree(repo, tree)?
+        assert (std.sys.Fs.read_link(tree.path) ?? "tidak ada") == "tidak ada"
+        assert !std.sys.Fs.exists(std.path.join(far, "tugas-2"))? && std.sys.Fs.exists(std.path.join(far, "tugas/lama.txt"))?
+        // Kegagalan tidak meninggalkan tautan.
+        let _ = git(repo, ["branch", "crossmatch/gagal"])?
+        let refused = try {
+            let _ = create_worktree(repo, "gagal", far)?
+            false
+        } catch {
+            GitError { .. } => true,
+            _ => ?,
+        }
+        assert refused && (std.sys.Fs.read_link(worktree_path(repo, "gagal")) ?? "tidak ada") == "tidak ada"
+    }
+}
