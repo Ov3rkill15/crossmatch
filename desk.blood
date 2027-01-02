@@ -41,6 +41,8 @@ pub enum Request {
     CheckUsage,
     /// Menyusun ulang peta kode proyek yang ditampilkan.
     Chart,
+    /// Memakai `command` untuk memeriksa kecocokan di proyek yang ditampilkan; kosong berarti bawaan.
+    SetCheck { command: str },
 }
 
 /// Satu proyek di daftar.
@@ -102,6 +104,9 @@ pub struct Board {
     crews: Vec<Crew>,
     /// Pemeriksaan kecocokan terakhir di proyek ini.
     fit: Option<Fit>,
+    /// Perintah pemeriksaan pilihan pengguna, dan saran untuk proyek ini.
+    check: str,
+    suggested: str,
     atlas: Option<Atlas>,
     branch: str,
     chats: Vec<Chat>,
@@ -114,7 +119,7 @@ pub struct Board {
 
 /// `Board` kosong untuk `repo`.
 pub fn empty_board(repo: str) -> Board {
-    Board { rev: 0, places: [], repo: repo.clone(), plain: false, crews: [], fit: .None, atlas: .None, branch: "", chats: [], pending: [], detail: .None, notes: [], notice: "" }
+    Board { rev: 0, places: [], repo: repo.clone(), plain: false, crews: [], fit: .None, check: "", suggested: "", atlas: .None, branch: "", chats: [], pending: [], detail: .None, notes: [], notice: "" }
 }
 
 /// Giliran `id` di proyek ke-`room`; tiap proyek punya nomor giliran sendiri.
@@ -131,7 +136,8 @@ enum Event {
     /// `used` adalah agent yang sempat dijalankan.
     Ended { ticket: Ticket, used: Option<Agent>, status: str, output: str },
     Checked { crew: Crew },
-    Fitted { room: u64, fit: Fit },
+    /// `check` adalah perintah pilihan pengguna saat pemeriksaannya dimulai.
+    Fitted { room: u64, check: str, fit: Fit },
     Charted { room: u64, atlas: Atlas },
     /// Pesan dari pekerjaan sampingan.
     Trouble { text: str },
@@ -266,11 +272,14 @@ struct Room {
     tasks: Vec<str>,
     turns: u64,
     fit: Option<Fit>,
+    /// Perintah pemeriksaan pilihan pengguna, dan saran untuk proyek ini.
+    check: str,
+    suggested: str,
     atlas: Option<Atlas>,
 }
 
-priv fn new_room(index: u64, repo: str, plain: bool) -> Room {
-    Room { index, repo: repo.clone(), plain, ready: false, active: Map.new(), waiting: [], busy: [], opened: .None, review: .None, notice: "", tasks: [], turns: 0, fit: .None, atlas: .None }
+priv fn new_room(index: u64, repo: str, plain: bool, check: str) -> Room {
+    Room { index, repo: repo.clone(), plain, ready: false, active: Map.new(), waiting: [], busy: [], opened: .None, review: .None, notice: "", tasks: [], turns: 0, fit: .None, check: check.clone(), suggested: "", atlas: .None }
 }
 
 /// Folder kerja giliran di chat `task`.
@@ -282,8 +291,8 @@ struct Clerk { data: str, queue: AgentQueue, rooms: Vec<Room>, shown: u64, crews
 /// Melayani `inbox` sampai ditutup dan kosong, dimulai dari proyek `repo`. `data` adalah folder data
 /// Crossmatch. Kalau ada yang tidak bisa dibuka, alasannya ditampilkan di jendela.
 pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
-    let c = Clerk { data: data.clone(), queue: queue.clone(), rooms: [new_room(0, plain_home(data), true)], shown: 0, crews: load_crews(data) }
-    for p in recent_projects(projects_path(data)) { c.rooms.push(new_room(c.rooms.len(), p, false)) }
+    let c = Clerk { data: data.clone(), queue: queue.clone(), rooms: [new_room(0, plain_home(data), true, "")], shown: 0, crews: load_crews(data) }
+    for p in recent_projects(projects_path(data)) { c.rooms.push(new_room(c.rooms.len(), p, false, load_check(data, p))) }
     // Pemeriksaan pemakaian berjalan di sini. Jika foldernya gagal dibuat, pemeriksaannya yang melapor.
     let _ = std.sys.Fs.make_dir_all(plain_folder(data)) ?? ()
     for a in crews_to_check(.None) { let _ = desk.errands.try_send(.Check { agent: a }) }
@@ -307,8 +316,9 @@ pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { s
                 }
                 publish(desk, c)
             }
-            .Fitted { room, fit } => {
-                c.rooms[room].fit = .Some(fit)
+            .Fitted { room, check, fit } => {
+                // Hasil perintah yang sudah diganti tidak berlaku lagi.
+                if check == c.rooms[room].check { c.rooms[room].fit = .Some(fit) }
                 publish(desk, c)
             }
             .Charted { room, atlas } => {
@@ -321,6 +331,16 @@ pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { s
             .Ask { request: .Chart } => {
                 let r = c.rooms[c.shown]
                 if !r.plain { let _ = desk.errands.try_send(.Chart { room: r.index, repo: r.repo.clone(), env: c.queue.env.clone(), notes: desk.board.with { b => [ n.text.clone() for n in b.notes ] } }) }
+            }
+            .Ask { request: .SetCheck { command } } => {
+                let at = c.shown
+                if c.rooms[at].plain { continue }
+                let repo = c.rooms[at].repo.clone()
+                save_check(c.data, repo, command) catch { std.sys.IoError { path, .. } => tell(desk, "Perintah pemeriksaan tidak tersimpan: $path") }
+                c.rooms[at].check = load_check(c.data, repo)
+                c.rooms[at].fit = .None
+                c.rooms[at].turns += 1
+                publish(desk, c)
             }
             .Ask { request: .CheckUsage } => for a in AGENTS { let _ = desk.errands.try_send(.Check { agent: a }) },
             .Ask { request: .UseModel { agent, model } } => {
@@ -343,7 +363,7 @@ pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { s
 priv fn visit(desk: Desk, mut c: Clerk, repo: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let at = c.rooms.len()
     for i in 0..c.rooms.len() { if c.rooms[i].repo == repo { at = i } }
-    if at == c.rooms.len() { c.rooms.push(new_room(at, repo, false)) }
+    if at == c.rooms.len() { c.rooms.push(new_room(at, repo, false, load_check(c.data, repo))) }
     c.shown = at
     desk.board.with { mut b =>
         b.chats = []
@@ -376,6 +396,7 @@ priv fn with_room(desk: Desk, mut c: Clerk, at: u64, move event: Option<Event>) 
         adopt_repo(repo)?
         std.sys.Fs.make_dir_all(std.path.join(repo, ".crossmatch"))?
         if c.rooms[at].plain { std.sys.Fs.make_dir_all(folder_of(c.rooms[at], ""))? } else { std.sys.write_text(std.path.join(repo, ".crossmatch/.gitignore"), "*\n")? }
+        if !c.rooms[at].plain { c.rooms[at].suggested = suggest_check(repo) }
     }
     provide { sql.sqlite.Open(store_path(repo), sql.sqlite.OpenOptions {}) } {
         if !c.rooms[at].ready {
@@ -408,7 +429,7 @@ priv fn live_tasks(repo: str) -> Vec<str> needs { std.sys.Fs, sql.Db } fails { s
 
 /// Memperbarui daftar proyek dan agent di jendela.
 priv fn publish(desk: Desk, c: Clerk) {
-    let watched = [ Watch { room: r.index, repo: r.repo.clone(), tasks: r.tasks.clone(), busy: !r.active.is_empty(), turns: r.turns } for r in c.rooms if !r.tasks.is_empty() ]
+    let watched = [ Watch { room: r.index, repo: r.repo.clone(), check: r.check.clone(), tasks: r.tasks.clone(), busy: !r.active.is_empty(), turns: r.turns } for r in c.rooms if !r.tasks.is_empty() || (!r.check.is_empty() && r.turns > 0) ]
     desk.watched.with { mut list => list = watched }
     let places = [ Place { repo: r.repo.clone(), active: r.active.len() } for r in c.rooms ]
     desk.board.with { mut b =>
@@ -418,6 +439,8 @@ priv fn publish(desk: Desk, c: Clerk) {
         b.plain = c.rooms[c.shown].plain
         b.crews = c.crews.clone()
         b.fit = c.rooms[c.shown].fit.clone()
+        b.check = c.rooms[c.shown].check.clone()
+        b.suggested = c.rooms[c.shown].suggested.clone()
         b.atlas = c.rooms[c.shown].atlas.clone()
     }
 }
@@ -617,7 +640,7 @@ priv fn answer(desk: Desk, mut c: Room, move request: Request, crews: Vec<Crew>)
                 desk.stopped.with { mut list => list.push(Ticket { room: c.index, id: b.id }) }
             }
         }
-        .Visit { .. } | .AddProject | .UseModel { .. } | .CheckUsage | .Chart => {}
+        .Visit { .. } | .AddProject | .UseModel { .. } | .CheckUsage | .Chart | .SetCheck { .. } => {}
         .Remove { task } => {
             idle(c, task)?
             c.review = .None

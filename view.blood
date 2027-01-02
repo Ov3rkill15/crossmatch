@@ -617,17 +617,21 @@ priv fn draw_dock(s: Pane, mut v: ui.View<Act>) {
     let tabs = v.style(ui.Style { pad: ui.Insets.xy(8.0, 8.0) })
     let line = v.style(ui.Style { bg: .Some(LINE) })
     // Yang akan disetujui selalu terlihat, dan chat biasa tidak punya perubahan.
-    let tab: Tab = if reviewing(s) { .Changes } else if s.board.plain && s.tab == .Changes { .Crew } else { s.tab }
+    let tab: Tab = if reviewing(s) { .Changes } else if s.board.plain && (s.tab == .Changes || s.tab == .Fits) { .Crew } else { s.tab }
     v.col("dock", ui.Box { w: .Fixed { pt: dock_width(s) }, h: .Fill, style: panel }) { mut v =>
         v.spring_size()
         v.row("tabs", ui.Box { style: tabs, gap: 4.0 }) { mut v =>
-            if !s.board.plain { segment(mut v, f, "t1", "Perubahan", tab == .Changes, .Panel { tab: .Changes }) }
+            if !s.board.plain {
+                segment(mut v, f, "t1", "Perubahan", tab == .Changes, .Panel { tab: .Changes })
+                segment(mut v, f, "t4", "Kecocokan", tab == .Fits, .Panel { tab: .Fits })
+            }
             segment(mut v, f, "t2", "Memori", tab == .Notes, .Panel { tab: .Notes })
             segment(mut v, f, "t3", "Agent", tab == .Crew, .Panel { tab: .Crew })
         }
         v.rect("line", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
         match tab {
             .Changes => draw_changes(s, mut v),
+            .Fits => draw_fits(s, mut v),
             .Notes => draw_notes(s, mut v),
             .Crew => draw_crews(s, mut v),
         }
@@ -658,12 +662,12 @@ priv fn draw_changes(s: Pane, mut v: ui.View<Act>) {
                 let box = v.style(ui.Style { bg: .Some(WELL), border_w: 1.0, border: .Some(LINE), radius: 11.0, pad: ui.Insets.all(12.0) })
                 v.col("order", ui.Box { style: box, gap: 6.0 }) { mut v =>
                     say_wrapped(mut v, "title", "Gabungkan chat lain dulu", 14.0, f.semi, INK)
-                    say_wrapped(mut v, "why", "Perubahan di sini baru lolos compiler bersama perubahan dari ${std.text.join([ chat_title(s, t) for t in x.tasks if !x.leaning.contains(t) ], ", ")}.", 13.0, f.regular, SOFT)
+                    say_wrapped(mut v, "why", "Perubahan di sini baru lolos pemeriksaan bersama perubahan dari ${std.text.join([ chat_title(s, t) for t in x.tasks if !x.leaning.contains(t) ], ", ")}.", 13.0, f.regular, SOFT)
                 }
             }
         }
         for i in 0..files.len() { draw_file(s, d, files[i], i, mut v) }
-        if d.hidden > 0 { say_wrapped(mut v, "hidden", "${d.hidden} baris lagi tidak ditampilkan. Gabungkan lewat terminal: crossmatch gabung ${d.task}", 13.5, f.regular, RED) }
+        if d.hidden > 0 { say_wrapped(mut v, "hidden", "${d.hidden} baris lagi tidak ditampilkan. Gabungkan lewat terminal: crossmatch merge ${d.task}", 13.5, f.regular, RED) }
     }
     draw_actions(s, d, files.len(), mut v)
 }
@@ -705,17 +709,16 @@ priv fn draw_file(s: Pane, d: Detail, file: FileDiff, i: u64, mut v: ui.View<Act
     }
 }
 
-/// Tombol di bawah perubahan. "Gabungkan" ada di kiri, bukan di tempat tombol "Tinjau", supaya klik
-/// ganda pada "Tinjau" tidak ikut menyetujui.
 /// Ketidakcocokan dengan chat lain, selagi masih bisa disesuaikan.
 priv fn draw_clash(s: Pane, c: Clash, i: u64, mut v: ui.View<Act>) {
     let f = s.faces
     let box = v.style(ui.Style { bg: .Some(WELL), border_w: 1.0, border: .Some(RED), radius: 11.0, pad: ui.Insets.all(12.0) })
     let other = chat_title(s, c.other)
+    let command = match s.board.fit { .Some(x) => x.command.clone(), .None => "" }
     v.col("clash$i", ui.Box { style: box, gap: 8.0 }) { mut v =>
         say_wrapped(mut v, "title", "Tidak cocok dengan $other", 14.0, f.semi, INK)
-        say_wrapped(mut v, "why", if c.files.is_empty() { "Masing-masing lolos, tetapi gabungannya ditolak compiler." } else { "Keduanya mengubah baris yang sama di ${std.text.join(c.files, ", ")}." }, 13.0, f.regular, SOFT)
-        if !c.detail.is_empty() { say_wrapped(mut v, "detail", clip(c.detail, 500), 12.5, f.mono, RED) }
+        say_wrapped(mut v, "why", if c.files.is_empty() { "Masing-masing lolos, tetapi gabungannya ditolak $command." } else { "Keduanya mengubah baris yang sama di ${std.text.join(c.files, ", ")}." }, 13.0, f.regular, SOFT)
+        if !c.detail.is_empty() { say_wrapped(mut v, "detail", clip_middle(c.detail, 700), 12.5, f.mono, RED) }
         v.row("act", ui.Box {}) { mut v => button(mut v, f, "fix", "Minta disesuaikan", false, .Put { text: "Sesuaikan perubahan di sini supaya cocok dengan $other." }) }
     }
 }
@@ -731,11 +734,14 @@ pub fn chat_title(s: Pane, task: str) -> str {
 pub fn fit_text(fit: Option<Fit>, zone: i64) -> str {
     let .Some(x) = fit else { return "" }
     if !x.clashes.is_empty() { return "${x.clashes.len()} ketidakcocokan antar chat" }
+    if !x.problem.is_empty() { return "Kecocokan belum bisa diperiksa" }
     if x.tasks.len() < 2 { return "" }
-    if !x.unfinished.is_empty() { return "${x.unfinished.len()} chat belum lolos compiler" }
-    "${x.tasks.len()} chat cocok${if x.compiled { "" } else { " (hanya baris)" }}, ${clock_text(x.at, zone)}"
+    if !x.unfinished.is_empty() { return "${x.unfinished.len()} chat belum lolos pemeriksaan" }
+    "${x.tasks.len()} chat cocok${if x.command.is_empty() { " (hanya baris)" } else { "" }}, ${clock_text(x.at, zone)}"
 }
 
+/// Tombol di bawah perubahan. "Gabungkan" ada di kiri, bukan di tempat tombol "Tinjau", supaya klik
+/// ganda pada "Tinjau" tidak ikut menyetujui.
 priv fn draw_actions(s: Pane, d: Detail, files: u64, mut v: ui.View<Act>) {
     let f = s.faces
     let line = v.style(ui.Style { bg: .Some(LINE) })
@@ -752,6 +758,59 @@ priv fn draw_actions(s: Pane, d: Detail, files: u64, mut v: ui.View<Act>) {
             if !busy { button(mut v, f, "prepare", "Tinjau untuk digabung", true, .Send { request: .Prepare { task: d.task.clone() } }) }
         }
     }
+}
+
+/// Perintah yang memeriksa gabungan semua chat, dan hasil terakhirnya.
+priv fn draw_fits(s: Pane, mut v: ui.View<Act>) {
+    let f = s.faces
+    let pad = v.style(ui.Style { pad: ui.Insets.all(12.0) })
+    let box = v.style(ui.Style { bg: .Some(WELL), border_w: 1.0, border: .Some(LINE), radius: 11.0, pad: ui.Insets.all(12.0) })
+    let edge = v.style(ui.Style { border_w: 1.0, border: .Some(if s.checking is .Some(_) { SOFT } else { LINE }), radius: 8.0, pad: ui.Insets.xy(6.0, 2.0) })
+    let text = s.checking.clone() ?? s.board.check.clone()
+    let field = v.style(ui.Style { font: ui.Font.sized(13.0, f.mono), color: .Some(if text.is_empty() { FAINT } else { INK }), caret_ink: .Some(INK), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()) })
+    v.scroll("fits", ui.Box { h: .Fill, gap: 10.0, style: pad }) { mut v =>
+        say_wrapped(mut v, "lead", "Perubahan semua chat digabung di salinan terpisah lalu diperiksa, sebelum kamu menggabungkannya. Branch dan folder kerjamu tidak disentuh.", 13.5, f.regular, SOFT)
+        v.col("command", ui.Box { style: box, gap: 8.0 }) { mut v =>
+            say(mut v, "title", "Perintah pemeriksaan", 14.0, f.semi, INK)
+            v.row("edge", ui.Box { style: edge }) { mut v =>
+                v.field("field", "Contoh: cargo check", text, ui.FieldSpec { style: field, font: .Some(ui.Font.sized(13.0, f.mono)) }) { move x => .CheckText { text: x } }
+                v.on_key(ui.KeyIn.Enter, ui.Mods {}, .SaveCheck)
+            }
+            if !s.board.suggested.is_empty() && text.is_empty() {
+                v.row("suggest", ui.Box {}) { mut v => button(mut v, f, "use", "Isi dengan ${s.board.suggested}", false, .CheckText { text: s.board.suggested.clone() }) }
+            }
+            say_wrapped(mut v, "risk", "Berjalan sendiri setiap ada perubahan dan bisa menjalankan kode yang ditulis agent, tanpa sandbox.", 12.5, f.regular, FAINT)
+            if text.trim() != s.board.check {
+                v.row("bar", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    button(mut v, f, "save", if text.trim().is_empty() { "Kembali ke bawaan" } else { "Simpan dan periksa" }, true, .SaveCheck)
+                    quiet(mut v, f, "cancel", "Batal", .Escape)
+                }
+            }
+        }
+        v.col("result", ui.Box { style: box, gap: 6.0 }) { mut v =>
+            say(mut v, "title", "Hasil terakhir", 14.0, f.semi, INK)
+            let bad = match s.board.fit { .Some(x) => !x.problem.is_empty() || !x.clashes.is_empty(), .None => false }
+            say_wrapped(mut v, "text", fit_status(s.board, s.zone), 13.0, f.regular, if bad { RED } else { SOFT })
+            if s.board.fit is .Some(x) {
+                for i in 0..x.clashes.len() {
+                    let task = x.clashes[i].task.clone()
+                    v.row("open$i", ui.Box {}) { mut v =>
+                        v.on_click(.Send { request: .Open { chat: .Some(task) } })
+                        say_wrapped(mut v, "pair", "${chat_title(s, x.clashes[i].task)} dengan ${chat_title(s, x.clashes[i].other)}", 13.0, f.regular, INK)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Hasil terakhir untuk panel Kecocokan, termasuk saat belum ada yang bisa dibandingkan.
+pub fn fit_status(b: Board, zone: i64) -> str {
+    let .Some(x) = b.fit else { return if b.check.is_empty() { "Belum ada. Pemeriksaan mulai setelah ada chat yang mengubah berkas." } else { "Sedang memeriksa…" } }
+    if !x.problem.is_empty() { return clip(x.problem, 700) }
+    let short = fit_text(b.fit, zone)
+    if !short.is_empty() { return "$short." }
+    if b.check.is_empty() { "Belum ada dua chat yang bisa dibandingkan." } else { "Perintahnya lolos di ${b.branch}, ${clock_text(x.at, zone)}. Kecocokan dinilai begitu ada chat yang mengubah berkas." }
 }
 
 priv fn draw_notes(s: Pane, mut v: ui.View<Act>) {
@@ -876,7 +935,12 @@ priv fn draw_foot(s: Pane, mut v: ui.View<Act>) {
         if others > 0 { say(mut v, "others", "$others giliran di proyek lain", 12.5, f.regular, SOFT) }
         if waiting > 0 { say(mut v, "wait", "$waiting menunggu giliran", 12.5, f.regular, SOFT) }
         let fits = fit_text(s.board.fit, s.zone)
-        if !fits.is_empty() { say(mut v, "fit", fits, 12.5, f.regular, if s.board.fit is .Some(x) && !x.clashes.is_empty() { RED } else { SOFT }) }
+        if !fits.is_empty() {
+            v.row("fits", ui.Box { w: .Hug }) { mut v =>
+                v.on_click(.Panel { tab: .Fits })
+                say(mut v, "fit", fits, 12.5, f.regular, if s.board.fit is .Some(x) && (!x.clashes.is_empty() || !x.problem.is_empty()) { RED } else { SOFT })
+            }
+        }
         v.space()
         say(mut v, "hint", "Menutup jendela menghentikan agent", 12.5, f.regular, FAINT)
     }

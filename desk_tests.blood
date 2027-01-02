@@ -170,6 +170,39 @@ test "agent di satu chat bergiliran, saling membaca, dan memakai memori" {
     }
 }
 
+test "perintah pemeriksaan disimpan, diawasi, dan hasil perintah lama diabaikan" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
+        defer tmp.close_quiet()
+        let home = std.r#test.TempDir.with_prefix("crossmatch-data")?
+        defer home.close_quiet()
+        let data = home.path().clone()
+        let repo = tmp.path()
+        test_repo(repo)?
+        let seen: Vec<Board> = []
+        let watched: Vec<Watch> = []
+        let desk = new_desk(repo)
+        scope {
+            let clerk = fork { serve_desk(desk, data, repo, AgentQueue { env: .None, bypassed: false }) }
+            ask(desk, .SetCheck { command: "cargo check" })
+            seen.push(wait_board(desk, { b => b.check == "cargo check" }))
+            watched = desk.watched.with { list => list.clone() }
+            for check in ["", "cargo check"] {
+                let _ = desk.inbox.try_send(.Fitted { room: 1, check: check.clone(), fit: Fit { at: 1, tasks: [], unfinished: [], clashes: [], leaning: [], diffs: [], changed: [], command: check.clone(), problem: "dari '$check'" } })
+            }
+            seen.push(wait_board(desk, { b => b.fit is .Some(_) }))
+            std.sync.Channel.close(desk.inbox)
+            clerk.join()
+        }
+        release_desk(move desk)
+        assert seen[0].check == "cargo check" && load_check(data, repo) == "cargo check"
+        // Diawasi walau belum ada chat, supaya perintahnya langsung dicoba di branch utama.
+        assert watched.len() == 1 && watched[0].check == "cargo check" && watched[0].tasks.is_empty()
+        let .Some(fit) = seen[1].fit else { assert false; return }
+        assert fit.problem == "dari 'cargo check'"
+    }
+}
+
 test "chat biasa hanya membaca, dan proyek lain tetap bekerja" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
         let tmp = std.r#test.TempDir.with_prefix("crossmatch")?

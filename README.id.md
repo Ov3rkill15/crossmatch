@@ -3,7 +3,7 @@
 [![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 [Read in English](README.md)
 
-Crossmatch menjalankan Claude Code, Codex, dan Antigravity CLI dalam satu aplikasi. Tiap chat bekerja di git worktree sendiri. Selagi agent bekerja, Crossmatch menggabungkan hasil sementara semua chat di belakang layar, memeriksanya dengan compiler, dan memberi tahu agent yang perubahannya tidak cocok dengan chat lain. Ditulis dengan [Blood](https://github.com/anomalyco/blood). Rencana dan catatan kemajuannya ada di [PLAN.md](PLAN.md).
+Crossmatch menjalankan Claude Code, Codex, dan Antigravity CLI dalam satu aplikasi. Tiap chat bekerja di git worktree sendiri. Selagi agent bekerja, Crossmatch menggabungkan hasil sementara semua chat di belakang layar, memeriksanya dengan compiler atau perintah pilihan Anda, dan memberi tahu agent yang perubahannya tidak cocok dengan chat lain. Ditulis dengan [Blood](https://github.com/anomalyco/blood). Rencana dan catatan kemajuannya ada di [PLAN.md](PLAN.md).
 
 ![Codex mengganti nama fungsi selagi Claude Code menambah panggilan ke nama lama. Masing-masing lolos, Crossmatch melaporkan gabungannya ditolak, lalu Claude Code menyesuaikan](docs/demo.gif)
 
@@ -98,7 +98,7 @@ crossmatch merge login
 - **Chat.** Sebut agent dengan `@claude`, `@codex`, atau `@agy`. Beberapa agent di satu pesan bekerja bergiliran dan membaca jawaban sebelumnya. Chat biasa tidak butuh proyek; di sana agent hanya menjawab.
 - **Memori bersama.** Catatan per proyek yang dibaca semua agent. Agent bisa mengusulkan catatan, dan Anda yang memutuskan.
 - **Model dan pemakaian.** Pilihan model dan sisa kuota dibaca dari CLI resmi masing-masing. Untuk Antigravity, itu hanya dibaca setelah agent-nya dipakai atau saat Anda menekan **Periksa lagi**.
-- **Kecocokan antar chat.** Berjalan sendiri selagi agent bekerja, untuk enam chat terbaru, tanpa menyentuh branch atau folder kerja. Chat yang bentrok diberi tanda beserta pesan compiler-nya, dan agent membacanya di keluaran `blood check` berikutnya. Compiler hanya ikut memeriksa di proyek Blood; di proyek lain, yang terlihat hanya perubahan pada baris yang sama.
+- **Kecocokan antar chat.** Berjalan sendiri selagi agent bekerja, untuk enam chat terbaru, tanpa menyentuh branch atau folder kerja. Chat yang bentrok diberi tanda beserta pesan kesalahannya. Proyek Blood memakai `blood check`. Untuk bahasa lain, isi perintahnya di tab **Kecocokan**, misalnya `cargo check` atau `python3 -m pytest -q`; tanpa itu, yang terlihat hanya perubahan pada baris yang sama. Perintahnya harus lolos dulu di branch utama, dan dihentikan setelah 5 menit. Agent membaca pesannya di keluaran `blood check` berikutnya, atau di awal giliran berikutnya untuk proyek lain.
 - **Peta kode.** Berkas dan hubungannya, catatan memori yang menyebutnya, dan titik bentrok antar chat. Di proyek Blood hubungannya berasal dari compiler; untuk Python, JavaScript, TypeScript, C, dan Rust dari baris impor. Berkas lain tampil tanpa garis.
 
 ## Pindah dari Aorta
@@ -111,6 +111,7 @@ Tutup jendela Aorta yang lama, lalu buka proyeknya dengan Crossmatch. Folder `.a
 - Worktree memisahkan pekerjaan, tetapi bukan sandbox.
 - Penggabungan hanya terjadi setelah Anda mengetik nama tugas di terminal, atau menekan tombol setuju di jendela setelah meninjau, dan hanya untuk commit yang ditampilkan. Perubahan di atas 2.000 baris tidak bisa disetujui di jendela, karena tidak ditampilkan utuh.
 - Agent yang mengerjakan tugas boleh menjalankan `blood check` dan `blood test` tanpa bertanya. `blood test` menjalankan kode yang ditulis agent, dan Claude Code tidak dijalankan dalam sandbox, jadi pakai Crossmatch hanya di repo yang Anda percayai. Perintah lain tetap mengikuti izin bawaan CLI.
+- Perintah kecocokan yang Anda isi berjalan sendiri setiap ada chat yang berubah. Jika menjalankan tes atau skrip build, perintah itu menjalankan kode yang ditulis agent, tanpa sandbox. Perintahnya disimpan di `~/.local/share/crossmatch` dan tidak pernah dibaca dari repo, jadi proyek yang diunduh tidak bisa membawa perintahnya sendiri.
 - Antrean hanya mengatur `blood` yang dipanggil agent lewat `PATH`. Compiler yang Anda jalankan sendiri, atau yang dipanggil dengan path lengkap, tidak ikut mengantre.
 
 Untuk melaporkan celah keamanan, lihat [SECURITY.md](SECURITY.md).

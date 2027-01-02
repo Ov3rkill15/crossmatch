@@ -28,10 +28,10 @@ test "dua chat yang lolos sendiri tetapi gabungannya ditolak dilaporkan" {
         for t in ["satu", "dua", "tiga"] { let _ = create_worktree(repo, t)? }
         put(repo, "satu", "a.txt", "pakai-lama\n")?
         put(repo, "dua", "b.txt", "nama-baru\n")?
-        let bench = new_bench(repo, .Some(queue_env(bin.path(), picky_blood(bin.path())?)?))
+        let bench = new_bench(repo, .Some(queue_env(bin.path(), picky_blood(bin.path())?)?), "")
         let tasks: Vec<str> = ["satu", "dua", "tiga"]
         let .Some(fit) = examine(mut bench, tasks, true, 5, { => false })? else { assert false; return }
-        assert fit.compiled && fit.tasks == ["satu", "dua"] && fit.unfinished.is_empty()
+        assert fit.command == "blood check --all-errors" && fit.tasks == ["satu", "dua"] && fit.unfinished.is_empty()
         assert fit.clashes.len() == 1
         assert fit.clashes[0].task == "dua" && fit.clashes[0].other == "satu" && fit.clashes[0].files.is_empty()
         assert fit.clashes[0].detail == "fungsi lama tidak ada"
@@ -75,10 +75,70 @@ test "baris yang sama terlihat tanpa compiler" {
         for t in ["satu", "dua"] { let _ = create_worktree(repo, t)? }
         put(repo, "satu", "a.txt", "kiri\n")?
         put(repo, "dua", "a.txt", "kanan\n")?
-        let bench = new_bench(repo, .None)
+        let bench = new_bench(repo, .None, "")
         let .Some(fit) = examine(mut bench, ["satu", "dua"], true, 5, { => false })? else { assert false; return }
-        assert !fit.compiled && fit.clashes == [Clash { task: "dua", other: "satu", files: ["a.txt"], detail: "" }]
+        assert fit.command.is_empty() && fit.clashes == [Clash { task: "dua", other: "satu", files: ["a.txt"], detail: "" }]
         assert clashes_of(fit, "satu")[0].other == "dua"
+    }
+}
+
+test "perintah pilihan pengguna memeriksa proyek selain Blood" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
+        defer tmp.close_quiet()
+        let repo = tmp.path()
+        test_repo(repo)?
+        std.sys.write_text(std.path.join(repo, "b.txt"), "nama-lama\n")?
+        let _ = git(repo, ["add", "b.txt"])?
+        let _ = git(repo, ["commit", "--quiet", "-m", "dasar"])?
+        for t in ["satu", "dua"] { let _ = create_worktree(repo, t)? }
+        put(repo, "satu", "a.txt", "pakai-lama\n")?
+        put(repo, "dua", "b.txt", "nama-baru\n")?
+        let tasks: Vec<str> = ["satu", "dua"]
+        // Pesannya ke stderr, seperti kebanyakan compiler.
+        let command = "! (grep -q pakai-lama a.txt && grep -q nama-baru b.txt) || { echo 'fungsi lama tidak ada' >&2; exit 1; }"
+        let bench = new_bench(repo, .None, command)
+        let .Some(fit) = examine(mut bench, tasks, true, 5, { => false })? else { assert false; return }
+        assert fit.command == command && fit.problem.is_empty()
+        assert fit.clashes == [Clash { task: "dua", other: "satu", files: [], detail: "fungsi lama tidak ada" }]
+        assert notice_text(fit, "satu").contains("fungsi lama tidak ada")
+
+        // Yang gagal di branch utama tidak menyalahkan chat mana pun.
+        let broken = new_bench(repo, .None, "tidak-ada-perintah-ini")
+        let .Some(none) = examine(mut broken, tasks, true, 6, { => false })? else { assert false; return }
+        assert none.clashes.is_empty() && none.unfinished.is_empty()
+        assert none.problem.contains("gagal di branch utama") && none.problem.contains("tidak-ada-perintah-ini")
+
+        // Yang pernah terlalu lama tidak dijalankan lagi, dan alasannya disebut.
+        let late = new_bench(repo, .None, command)
+        late.slow = true
+        let .Some(slow) = examine(mut late, tasks, true, 7, { => false })? else { assert false; return }
+        assert slow.clashes.is_empty() && slow.problem.contains("5 menit")
+    }
+}
+
+test "pesan panjang menyimpan awal dan akhirnya" {
+    assert clip_middle("pendek", 10) == "pendek"
+    let long = "awal ${std.text.join([ "é" for _ in 0..200 ], "")} akhir"
+    let cut = clip_middle(long, 41)
+    assert cut.starts_with("awal") && cut.ends_with("akhir") && cut.contains("…") && cut.len() < 60
+}
+
+test "perintah pemeriksaan diingat per proyek dan tidak pernah dibaca dari repo" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
+        defer tmp.close_quiet()
+        let data = std.path.join(tmp.path(), "data")
+        save_check(data, "/a", "cargo check")?
+        save_check(data, "/a/b", " go vet ./...\n")?
+        assert load_check(data, "/a") == "cargo check" && load_check(data, "/a/b") == "go vet ./..."
+        save_check(data, "/a", "")?
+        assert load_check(data, "/a").is_empty() && load_check(data, "/a/b") == "go vet ./..."
+        assert suggest_check(tmp.path()).is_empty()
+        std.sys.write_text(std.path.join(tmp.path(), "Cargo.toml"), "")?
+        assert suggest_check(tmp.path()) == "cargo check --all-targets"
+        std.sys.write_text(std.path.join(tmp.path(), "package.blood"), "")?
+        assert suggest_check(tmp.path()).is_empty()
     }
 }
 

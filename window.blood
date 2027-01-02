@@ -30,6 +30,9 @@ pub enum Act {
     EditNote { id: i64, text: str },
     NoteText { text: str },
     SaveNote,
+    /// Mengubah perintah pemeriksaan yang belum disimpan.
+    CheckText { text: str },
+    SaveCheck,
     Send { request: Request },
     Frame { act: FrameAct },
     /// Membuka atau menutup peta kode.
@@ -57,7 +60,7 @@ pub enum Todo {
 
 /// Isi panel kanan.
 @derive(Eq, Copy)
-pub enum Tab { Changes, Notes, Crew }
+pub enum Tab { Changes, Fits, Notes, Crew }
 
 /// Catatan yang sedang diubah; `id` 0 berarti catatan baru.
 @derive(Eq)
@@ -74,6 +77,8 @@ pub struct Pane {
     picking: Option<Agent>,
     merged: bool,
     editing: Option<Editing>,
+    /// Perintah pemeriksaan yang sedang diubah.
+    checking: Option<str>,
     /// Pesan lama di chat yang terbuka ikut ditampilkan.
     older: bool,
     map: MapView,
@@ -93,7 +98,7 @@ pub struct Pane {
 
 /// Jendela kosong untuk `repo`.
 pub fn new_pane(repo: str) -> Pane {
-    Pane { draft: new_draft(), hushed: false, query: .None, tab: .Changes, picking: .None, merged: true, editing: .None, older: false, map: MapView {}, board: empty_board(repo), framed: false, maximized: false, faces: Faces {}, art: Map.new(), now: 0, zone: 0, step: 0 }
+    Pane { draft: new_draft(), hushed: false, query: .None, tab: .Changes, picking: .None, merged: true, editing: .None, checking: .None, older: false, map: MapView {}, board: empty_board(repo), framed: false, maximized: false, faces: Faces {}, art: Map.new(), now: 0, zone: 0, step: 0 }
 }
 
 /// Menu di atas kotak pesan.
@@ -167,6 +172,7 @@ pub fn choices(s: Pane) -> Vec<Choice> {
         Choice { label: "Buka peta kode", act: .Map { on: true } },
         Choice { label: "Tambah proyek", act: .Send { request: .AddProject } },
     ]
+    if !s.board.plain { all.push(Choice { label: "Atur pemeriksaan kecocokan", act: .Panel { tab: .Fits } }) }
     if s.board.detail is .Some(d) {
         all.push(Choice { label: "Hentikan agent di chat ini", act: .Send { request: .Stop { chat: .Some(d.task.clone()) } } })
     }
@@ -211,7 +217,7 @@ pub fn react(mut s: Pane, move act: Act) -> Vec<Todo> {
                 s.query = .None
                 return [.Focus]
             }
-            if s.editing is .Some(_) { s.editing = .None } else if menu_of(s) != .Closed { s.hushed = true }
+            if s.editing is .Some(_) { s.editing = .None } else if s.checking is .Some(_) { s.checking = .None } else if menu_of(s) != .Closed { s.hushed = true }
             []
         }
         .Palette => {
@@ -261,6 +267,15 @@ pub fn react(mut s: Pane, move act: Act) -> Vec<Todo> {
             s.editing = .None
             if e.id != 0 { return [.Ask { request: .ChangeNote { id: e.id, text: e.text } }] }
             if e.text.trim().is_empty() { [] } else { [.Ask { request: .AddNote { text: e.text } }] }
+        }
+        .CheckText { text } => {
+            s.checking = .Some(text)
+            []
+        }
+        .SaveCheck => {
+            let .Some(command) = s.checking.clone() else { return [] }
+            s.checking = .None
+            [.Ask { request: .SetCheck { command } }]
         }
         .Send { request } => {
             if request is .Open { .. } | .Visit { .. } { s.map = MapView {} }
@@ -404,7 +419,10 @@ priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: s
         let fresh = desk.board.with { b => if b.rev != pane.board.rev { Option<Board>.Some(b.clone()) } else { Option<Board>.None } }
         if move fresh is .Some(b) {
             if last_message(b) != last_message(pane.board) { pane.older = false }
-            if b.repo != pane.board.repo { pane.editing = .None }
+            if b.repo != pane.board.repo {
+                pane.editing = .None
+                pane.checking = .None
+            }
             pane.board = b
             if opened { let _ = load_emoji(mut pane.art, pane.board, r.window_handle(ui.app.MAIN)) }
             r.invalidate_all()

@@ -48,6 +48,23 @@ priv fn press(move s: Pane, path: Vec<str>) -> Vec<Todo> {
     state.sent.clone()
 }
 
+test "perintah pemeriksaan baru dikirim setelah disimpan" {
+    let s = pane_with(.None, 0)
+    s.tab = .Fits
+    s.board.suggested = "cargo check"
+    let sent = press(move s, ["dock", "fits", "command", "suggest", "use"])
+    assert sent.is_empty()
+    let t = pane_with(.None, 0)
+    t.tab = .Fits
+    t.checking = .Some("cargo check")
+    assert press(move t, ["dock", "fits", "command", "bar", "save"]) == [Todo.Ask { request: .SetCheck { command: "cargo check" } }]
+    let b = empty_board("/repo")
+    b.check = "cargo check"
+    assert fit_status(b, 0).starts_with("Sedang memeriksa")
+    b.fit = .Some(Fit { at: 0, tasks: [], unfinished: [], clashes: [], leaning: [], diffs: [], changed: [], command: "cargo check", problem: "gagal di branch utama" })
+    assert fit_status(b, 0) == "gagal di branch utama" && !fit_text(b.fit, 0).is_empty()
+}
+
 test "mengetik dan mengirim pesan ke agent yang disebut" {
     let state = Probe { pane: pane_with(.None, 0), sent: [] }
     let scene = ui.Scene.open<Act>(1024, 1280.0, 800.0)

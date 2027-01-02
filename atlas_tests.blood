@@ -31,7 +31,7 @@ test "peta menghubungkan berkas dan catatan yang menyebutnya" {
 test "peta menandai berkas dua chat yang tidak cocok" {
     let spot = Spot { label: "a.blood", note: false, known: true, x: 0.0, y: 0.0, links: 0 }
     let a = Atlas { spots: [spot.clone(), Spot { label: "b.blood", x: 1.0, ..spot }, Spot { label: "c.blood", ..spot }], ties: [], left_out: 0, problem: "" }
-    let fit = Fit { at: 0, tasks: ["satu", "dua"], unfinished: [], clashes: [Clash { task: "dua", other: "satu", files: [], detail: "b.blood:3 ditolak" }], leaning: [], diffs: ["", ""], changed: [["a.blood"], ["c.blood", "b.blood"]], compiled: true }
+    let fit = Fit { at: 0, tasks: ["satu", "dua"], unfinished: [], clashes: [Clash { task: "dua", other: "satu", files: [], detail: "b.blood:3 ditolak" }], leaning: [], diffs: ["", ""], changed: [["a.blood"], ["c.blood", "b.blood"]], command: "blood check", problem: "" }
     assert torn_pairs(.Some(fit.clone()), a) == [(1, 0)]
     assert clashing(.Some(fit.clone()), "a.blood") && !clashing(.Some(fit), "d.blood")
     // Klik mengenai titik yang terlihat, juga setelah peta diperbesar.

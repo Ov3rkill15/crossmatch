@@ -3,7 +3,7 @@
 [![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 [Baca dalam bahasa Indonesia](README.id.md)
 
-Crossmatch runs Claude Code, Codex, and Antigravity CLI side by side in one desktop app. Each chat works in its own git worktree. While the agents work, Crossmatch merges every chat's unfinished changes in the background, checks the result with the compiler, and tells an agent when its change does not fit with another chat. It is written in [Blood](https://github.com/anomalyco/blood).
+Crossmatch runs Claude Code, Codex, and Antigravity CLI side by side in one desktop app. Each chat works in its own git worktree. While the agents work, Crossmatch merges every chat's unfinished changes in the background, checks the result with the compiler or a command you choose, and tells an agent when its change does not fit with another chat. It is written in [Blood](https://github.com/anomalyco/blood).
 
 ![Codex renames a function while Claude Code adds a call to the old name. Each change compiles, Crossmatch reports that the combination does not, and Claude Code adapts](docs/demo.gif)
 
@@ -100,7 +100,7 @@ crossmatch merge login
 - **Chat.** Mention agents with `@claude`, `@codex`, or `@agy`. Several agents in one message take turns and read the earlier answers. A plain chat needs no project; agents there only answer.
 - **Shared memory.** Notes per project that every agent reads. Agents can suggest notes, and you decide.
 - **Models and usage.** The model list and remaining quota come from each official CLI. For Antigravity they are read only after you use that agent or press **Periksa lagi** (check again).
-- **Fit between chats.** Runs by itself while agents work, for the six latest chats, without touching your branch or working folder. Chats that clash are marked with the compiler message, and the agent reads it in its next `blood check` output. The compiler takes part only in Blood projects; elsewhere only edits to the same lines are found.
+- **Fit between chats.** Runs by itself while agents work, for the six latest chats, without touching your branch or working folder. Chats that clash are marked with the error message. Blood projects use `blood check`. For any other language, set a command in the **Kecocokan** (fit) tab, such as `cargo check` or `python3 -m pytest -q`; without one, only edits to the same lines are found. The command first has to pass on your main branch, and it is stopped after 5 minutes. An agent reads the message in its next `blood check` output, or at the start of its next turn in other projects.
 - **Code map.** Files and how they relate, the memory notes that mention them, and where chats clash. In Blood projects the relations come from the compiler; for Python, JavaScript, TypeScript, C, and Rust they come from import lines. Other files appear without links.
 
 ## Safety
@@ -109,6 +109,7 @@ crossmatch merge login
 - Worktrees keep work apart, but they are not a sandbox.
 - A merge happens only after you type the task name in the terminal, or press the approve button in the window after a review, and only for the commit that was shown. Changes over 2,000 lines cannot be approved in the window, because they are not shown in full.
 - Agents that work on a task may run `blood check` and `blood test` without asking. `blood test` runs code written by the agent, and Claude Code does not run in a sandbox, so use Crossmatch only in repositories you trust. Other commands still follow each CLI's own permissions.
+- The fit command you set runs by itself whenever a chat changes. If it runs tests or build scripts, it runs code written by the agents, without a sandbox. The command is stored in `~/.local/share/crossmatch`, never read from the repository, so a cloned project cannot bring its own.
 - The queue only covers `blood` calls that agents make through `PATH`. A compiler you start yourself, or one called by its full path, does not wait in the queue.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).
