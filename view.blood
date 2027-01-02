@@ -389,6 +389,14 @@ priv fn rail(s: Pane, who: str, busy: bool, mut v: ui.View<Act>) {
     }
 }
 
+/// Permintaan untuk mengulang giliran `r` dengan agent yang sama, jika giliran itu tidak selesai dan
+/// tidak ada yang masih bekerja di chat ini.
+pub fn retry(b: Board, r: Reply) -> Option<Request> {
+    if r.turn.status == "selesai" || r.turn.status == "berjalan" || r.turn.status == "menunggu" || b.pending.any({ t => t.task == r.turn.task }) { return .None }
+    let .Some(agent) = parse_agent(r.turn.agent) else { return .None }
+    .Some(.Send { chat: .Some(r.turn.task.clone()), text: r.turn.prompt.clone(), agents: [agent] })
+}
+
 priv fn draw_reply(s: Pane, r: Reply, mut v: ui.View<Act>) {
     let f = s.faces
     let busy = r.turn.status == "berjalan"
@@ -409,6 +417,7 @@ priv fn draw_reply(s: Pane, r: Reply, mut v: ui.View<Act>) {
                 let empty = match r.turn.status {
                     "berjalan" => "Sedang mengerjakan. Jawabannya muncul setelah selesai.",
                     "menunggu" => "Mulai setelah agent sebelumnya selesai.",
+                    x if x == LOST => "Crossmatch berhenti sebelum agent selesai. Perubahan yang sempat ditulis masih ada di chat ini.",
                     _ => "Tidak ada jawaban.",
                 }
                 say_wrapped(mut v, "empty", empty, 14.0, f.regular, FAINT)
@@ -424,7 +433,13 @@ priv fn draw_reply(s: Pane, r: Reply, mut v: ui.View<Act>) {
             }
             if !r.touched.is_empty() { draw_touched(s, r, mut v) }
             for i in 0..r.proposals.len() { draw_proposal(s, r, i, mut v) }
-            if !r.text.is_empty() { v.row("tools", ui.Box { w: .Hug }) { mut v => quiet(mut v, f, "copy", "Salin", .CopyText { text: r.text.clone() }) } }
+            let again = retry(s.board, r)
+            if !r.text.is_empty() || again is .Some(_) {
+                v.row("tools", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
+                    if !r.text.is_empty() { quiet(mut v, f, "copy", "Salin", .CopyText { text: r.text.clone() }) }
+                    if again is .Some(request) { quiet(mut v, f, "again", "Coba lagi", .Send { request }) }
+                }
+            }
         }
     }
 }

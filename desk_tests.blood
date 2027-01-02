@@ -16,7 +16,7 @@ priv fn finished(repo: str, task: str, text: str) needs { std.sys.Process, std.s
     std.sys.write_text(std.path.join(tree.path, "a.txt"), text)?
     provide { sql.sqlite.Open(store_path(repo), sql.sqlite.OpenOptions {}) } {
         prepare_store()?
-        let id = record_start(Job { agent: .Claude, task: task.clone(), prompt: "x" }, 1)?
+        let id = record_start(Job { agent: .Claude, task: task.clone(), prompt: "x" }, 1, process_mark(std.sys.Process.pid()))?
         record_output(id, "laporan")?
         record_end(id, "selesai", 2)?
     }
@@ -82,7 +82,7 @@ test "menutup jendela menghentikan agent dan mencatatnya" {
         provide { sql.sqlite.Open(store_path(repo), sql.sqlite.OpenOptions {}) } {
             std.sys.Fs.make_dir_all(std.path.join(repo, ".crossmatch"))?
             prepare_store()?
-            id = record_start(Job { agent: .Claude, task: "lama", prompt: "x" }, unix_now())?
+            id = record_start(Job { agent: .Claude, task: "lama", prompt: "x" }, unix_now(), process_mark(std.sys.Process.pid()))?
         }
         let start = std.sys.Clock.now()
         let began = new_pane(repo).board

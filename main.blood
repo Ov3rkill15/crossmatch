@@ -65,9 +65,10 @@ priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, st
     if args.len() == 1 && args[0] == "log" {
         provide { sql.sqlite.Open(store_path(repo_root()?), sql.sqlite.OpenOptions {}) } {
             prepare_store()?
+            close_lost()?
             for r in recent_tasks(20)? {
                 let seconds = match r.ended_at {
-                    .Some(end) => "${end - r.started_at} detik",
+                    .Some(end) => if r.status == LOST { "-" } else { "${end - r.started_at} detik" },
                     .None => "-",
                 }
                 std.sys.Stdio.write_out("${r.id}\t${r.agent}\t${r.task}\t${r.status}\t$seconds\n")?
@@ -90,7 +91,7 @@ priv fn run_jobs(repo: str, jobs: Vec<Job>, limit: u64) -> u8 needs { std.sys.St
         let started = unix_now()
         let cmds: Vec<std.sys.Command> = []
         for i in 0..jobs.len() {
-            ids.push(record_start(jobs[i], started)?)
+            ids.push(record_start(jobs[i], started, process_mark(std.sys.Process.pid()))?)
             let cmd = agent_command(jobs[i].agent, .Edit, "", jobs[i].prompt, trees[i].path)
             cmd.env = queue.env.clone()
             cmds.push(cmd)
@@ -119,6 +120,7 @@ priv fn run_jobs(repo: str, jobs: Vec<Job>, limit: u64) -> u8 needs { std.sys.St
 priv fn load_entries(repo: str) -> Vec<Entry> needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { std.sys.IoError, GitError, sql.Error } {
     let records = provide { sql.sqlite.Open(store_path(repo), sql.sqlite.OpenOptions {}) } {
         prepare_store()?
+        close_lost()?
         recent_tasks(20)?
     }
     let entries: Vec<Entry> = []

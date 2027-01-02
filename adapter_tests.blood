@@ -108,3 +108,33 @@ test "pesan izin yang ditolak tetap terlihat walau agent keluar dengan kode 0" {
     assert agent_output(AgentRun { pid: 1, end: done, stdout: "beres", stderr: "catatan", elapsed_ns: 1 }) == "beres"
     assert agent_output(AgentRun { pid: 1, end: .TimedOut, stdout: "separuh", stderr: "habis", elapsed_ns: 1 }) == "separuh\nhabis"
 }
+
+test "agent dan anaknya berhenti saat Crossmatch mati" {
+    provide { std.sys.Host } {
+        // Kernel menutup pipa milik proses yang mati, jadi menutupnya di sini sama artinya. Anaknya
+        // mengabaikan SIGTERM, seperti program yang macet.
+        let options = std.sys.SpawnOptions.piped()
+        options.stdin = .Pipe
+        let child = std.sys.spawn_io(guarded(sh("trap '' TERM; sleep 60 & echo $$!; wait; sleep 60")), options)?
+        let out = std.bytes.Bytes.new()
+        // Anaknya harus dilepas juga kalau salah satu langkah gagal.
+        let ended = try {
+            let _ = child.read_stdout_within(mut out, 5_000_000_000)?
+            child.close_stdin()
+            child.wait_within(6_000_000_000)? is .Some(_)
+        } catch { std.sys.IoError { .. } => false }
+        let grandchild = std.num.parse_u64(std.text.from_utf8_lossy(out.view_of()).trim()) ?? 0
+        let stopped = grandchild > 0 && gone(grandchild)
+        child.abort()
+        assert ended && stopped
+    }
+}
+
+test "agent tidak menerima stdin dan argumennya tidak berubah" {
+    provide { std.sys.Host } {
+        let run = run_sh("read x && echo ada; echo kosong", 5_000_000_000)?
+        assert run.stdout == "kosong\n"
+        let echo = run_agent(std.sys.argv_command(["printf", "%s|", "a b", "$$(id)", "it's"]), 5_000_000_000, { => false })?
+        assert echo.stdout == "a b|$$(id)|it's|"
+    }
+}

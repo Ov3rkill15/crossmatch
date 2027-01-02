@@ -382,6 +382,7 @@ priv fn with_room(desk: Desk, mut c: Clerk, at: u64, move event: Option<Event>) 
             prepare_store()?
             c.rooms[at].ready = true
         }
+        close_lost()?
         if move event is .Some(e) {
             try { handle(desk, mut c.rooms[at], move e, crews)? } catch {
                 GitError { message } => c.rooms[at].notice = printable(message),
@@ -559,7 +560,7 @@ priv fn send(mut c: Room, chat: Option<str>, text: str, agents: Vec<Agent>, crew
     if !c.plain && !std.sys.Fs.exists(worktree_path(c.repo, task))? { let _ = create_worktree(c.repo, task)? }
     let first: i64 = 0
     for agent in agents {
-        let id = record_start(Job { agent, task: task.clone(), prompt: text.clone() }, unix_now())?
+        let id = record_start(Job { agent, task: task.clone(), prompt: text.clone() }, unix_now(), process_mark(std.sys.Process.pid()))?
         if first == 0 { first = id }
         record_turn(id, first)?
         let model = ""

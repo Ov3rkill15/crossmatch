@@ -20,13 +20,50 @@ CREATE TABLE IF NOT EXISTS turns(task_id INTEGER PRIMARY KEY, message_id INTEGER
 CREATE TABLE IF NOT EXISTS changes(task_id INTEGER NOT NULL, path TEXT NOT NULL, added INTEGER NOT NULL, removed INTEGER NOT NULL, PRIMARY KEY(task_id, path));
 CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, text TEXT NOT NULL, author TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS decisions(task_id INTEGER NOT NULL, text TEXT NOT NULL, kept INTEGER NOT NULL, PRIMARY KEY(task_id, text));
+CREATE TABLE IF NOT EXISTS owners(task_id INTEGER PRIMARY KEY, mark TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS models(task_id INTEGER PRIMARY KEY, model TEXT NOT NULL)")?
 }
 
-/// Mencatat `job` sebagai berjalan sejak `now` (detik Unix) dan mengembalikan id-nya.
-pub fn record_start(job: Job, now: i64) -> i64 needs { sql.Db } fails { sql.Error } {
+/// Mencatat `job` sebagai berjalan sejak `now` (detik Unix) dan mengembalikan id-nya. `owner` adalah
+/// `process_mark` dari Crossmatch yang menjalankannya.
+pub fn record_start(job: Job, now: i64, owner: str) -> i64 needs { sql.Db } fails { sql.Error } {
     let agent = agent_name(job.agent)
-    sql"INSERT INTO tasks(task, agent, prompt, status, started_at) VALUES(${job.task}, $agent, ${job.prompt}, 'berjalan', $now) RETURNING id".scalar<i64>()?
+    // Keduanya sekaligus, supaya Crossmatch lain tidak sempat melihat tugas tanpa pemilik.
+    sql.tx_write { mut tx =>
+        let id = tx.scalar<i64>(sql"INSERT INTO tasks(task, agent, prompt, status, started_at) VALUES(${job.task}, $agent, ${job.prompt}, 'berjalan', $now) RETURNING id")?
+        let _ = tx.exec(sql"INSERT OR REPLACE INTO owners(task_id, mark) VALUES($id, $owner)")?
+        id
+    }?
+}
+
+/// Status tugas yang Crossmatch-nya mati sebelum agent selesai.
+pub const LOST: str = "terputus"
+
+/// Tanda satu proses yang tidak terpakai lagi setelah proses itu berakhir: id boot, pid, dan waktu
+/// mulainya. Kosong jika prosesnya tidak ada.
+pub fn process_mark(pid: u32) -> str needs { std.sys.Fs } {
+    let boot = std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id") ?? ""
+    let stat = std.sys.Fs.read_text("/proc/$pid/stat") ?? ""
+    // Nama program di dalam kurung bisa berisi spasi dan kurung, jadi dibaca setelah kurung terakhir.
+    let parts = stat.split(") ")
+    let rest = parts[parts.len() - 1].split(" ")
+    // Proses zombi sudah berakhir, hanya belum dibaca induknya.
+    if rest.len() < 20 || rest[0] == "Z" { return "" }
+    "${boot.trim()}:$pid:${rest[19]}"
+}
+
+@derive(sql.Row)
+struct Open { id: i64, mark: str, started_at: i64 }
+
+/// Menandai tugas yang Crossmatch-nya sudah mati sebagai `LOST`, supaya chat-nya bisa dipakai lagi.
+/// Kapan agent-nya berhenti tidak diketahui, jadi waktu selesainya sama dengan waktu mulainya.
+pub fn close_lost() needs { sql.Db, std.sys.Fs } fails { sql.Error } {
+    for t in sql"SELECT t.id, COALESCE(o.mark, '') AS mark, t.started_at FROM tasks t LEFT JOIN owners o ON o.task_id = t.id WHERE t.ended_at IS NULL".query_as<Open>()? {
+        let parts = t.mark.split(":")
+        let pid = if parts.len() == 3 { std.num.parse_u64(parts[1]) ?? 0 } else { 0 }
+        if pid > 0 && process_mark(pid.to_u32()) == t.mark { continue }
+        let _ = sql"UPDATE tasks SET status = $LOST, ended_at = ${t.started_at} WHERE id = ${t.id} AND ended_at IS NULL".exec()?
+    }
 }
 
 /// Mencatat `status` akhir tugas `id`.

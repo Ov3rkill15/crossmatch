@@ -103,15 +103,44 @@ pub fn agent_command(agent: Agent, access: Access, model: str, prompt: str, cwd:
 /// Selang pemeriksaan batas waktu dan pembatalan.
 priv const POLL_NS: u64 = 200_000_000
 
+/// Menjalankan program asli, dengan penjaga di grup proses yang sama. Crossmatch memegang ujung lain
+/// stdin dan tidak pernah menulis ke sana, jadi stdin baru berakhir saat Crossmatch selesai membaca
+/// atau mati, termasuk karena SIGKILL. Saat itu penjaga menghentikan seluruh grupnya; agent diberi
+/// waktu sebentar untuk menutup proses yang dibuatnya di luar grup.
+priv const GUARD: str = """
+exec 3<&0
+(
+    trap '' TERM HUP INT
+    read -r _ <&3
+    kill -s TERM -- "-$$$$"
+    sleep 2
+    kill -s KILL -- "-$$$$"
+) </dev/null >/dev/null 2>&1 &
+exec "$$@" </dev/null 3<&-
+"""
+
+/// Nama shell penjaga di pesan kesalahannya.
+priv const GUARD_NAME: str = "crossmatch-penjaga"
+
+/// `cmd` yang ikut berhenti kalau Crossmatch mati.
+priv fn guarded(cmd: std.sys.Command) -> std.sys.Command {
+    let args: Vec<str> = ["-c", GUARD, GUARD_NAME, cmd.program.clone()]
+    for a in cmd.args { args.push(a.clone()) }
+    let out = cmd.clone()
+    out.program = "/bin/sh"
+    out.args = args
+    out
+}
+
 /// Menjalankan `cmd` tanpa stdin dan membaca stdout-nya sampai selesai. Jika `limit_ns` habis atau
 /// `cancelled` bernilai benar lebih dulu, seluruh grup prosesnya dihentikan dan stdout yang sudah
 /// terbaca tetap dikembalikan.
 pub fn run_agent(cmd: std.sys.Command, limit_ns: u64, cancelled: || -> bool) -> AgentRun needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let options = std.sys.SpawnOptions.piped()
-    options.stdin = .Null
+    options.stdin = .Pipe
     let start = std.sys.Clock.now()
     let deadline = start + limit_ns
-    let child = std.sys.spawn_io(cmd, options)?
+    let child = std.sys.spawn_io(guarded(cmd), options)?
     let pid = child.pid()
     let out = std.bytes.Bytes.new()
     let open = true
@@ -144,6 +173,8 @@ pub fn run_agent(cmd: std.sys.Command, limit_ns: u64, cancelled: || -> bool) -> 
     match end {
         .Some(.Exited { exit }) => {
             let rest = child.close()?
+            // Shell penjaga yang melaporkan program yang tidak ada, bukan `spawn_io`.
+            if exit == (std.sys.Exit.Code { code: 127 }) && rest.stderr.starts_with("$GUARD_NAME: ") { fail std.sys.io(.NotFound, cmd.program) }
             AgentRun { pid, end: .Exited { exit }, elapsed_ns: std.sys.Clock.now() - start, stdout, stderr: rest.stderr }
         }
         _ => {

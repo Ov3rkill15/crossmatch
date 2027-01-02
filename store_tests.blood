@@ -4,8 +4,8 @@ test "riwayat menyimpan status akhir dan mengurutkan dari yang terbaru" {
     provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
         prepare_store()?
         prepare_store()?
-        let first = record_start(Job { agent: .Codex, task: "satu", prompt: "it's" }, 100)?
-        let _ = record_start(Job { agent: .Claude, task: "dua", prompt: "x" }, 110)?
+        let first = record_start(Job { agent: .Codex, task: "satu", prompt: "it's" }, 100, "")?
+        let _ = record_start(Job { agent: .Claude, task: "dua", prompt: "x" }, 110, "")?
         record_end(first, status_text(.TimedOut), 160)?
         record_output(first, "it's jadi")?
         assert output_of(first)? == .Some("it's jadi")
@@ -30,14 +30,34 @@ test "memori, keputusan, dan giliran tersimpan" {
         assert decision(1, "x")? is .None
         decide(1, "x", false)?
         assert decision(1, "x")? == .Some(false)
-        let a = record_start(Job { agent: .Claude, task: "satu", prompt: "p" }, 1)?
-        let b = record_start(Job { agent: .Codex, task: "satu", prompt: "p" }, 2)?
+        let a = record_start(Job { agent: .Claude, task: "satu", prompt: "p" }, 1, "")?
+        let b = record_start(Job { agent: .Codex, task: "satu", prompt: "p" }, 2, "")?
         record_turn(a, a)?
         record_turn(b, a)?
-        let c = record_start(Job { agent: .Codex, task: "cli", prompt: "q" }, 3)?
+        let c = record_start(Job { agent: .Codex, task: "cli", prompt: "q" }, 3, "")?
         let rows = recent_turns(10)?
         assert rows[0].message == c && rows[1].message == a && rows[2].message == a
         record_touched(a, [Touched { path: "a.txt", added: 2, removed: 1 }])?
         assert touched_of(a)?[0].added == 2
+    }
+}
+
+test "tugas milik Crossmatch yang sudah mati ditandai terputus" {
+    provide { std.sys.Host, sql.sqlite.Memory } {
+        prepare_store()?
+        let me = process_mark(std.sys.Process.pid())
+        assert me.split(":").len() == 3 && me == process_mark(std.sys.Process.pid())
+        let mine = record_start(Job { agent: .Claude, task: "hidup", prompt: "x" }, 100, me)?
+        // Dari versi sebelum pemiliknya dicatat.
+        let old = record_start(Job { agent: .Claude, task: "lama", prompt: "x" }, 100, "")?
+        // Pid yang sama, tetapi prosesnya lain.
+        let reused = record_start(Job { agent: .Codex, task: "pid", prompt: "x" }, 100, "${me}9")?
+        let done = record_start(Job { agent: .Codex, task: "beres", prompt: "x" }, 100, "")?
+        record_end(done, "selesai", 120)?
+        close_lost()?
+        let rows = recent_tasks(10)?
+        assert [ r.id for r in rows if r.status == LOST ] == [reused, old]
+        assert [ r.id for r in rows if r.ended_at is .None ] == [mine]
+        assert rows[0].status == "selesai" && rows[0].ended_at == .Some(120)
     }
 }
