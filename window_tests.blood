@@ -87,6 +87,13 @@ test "mengetik dan mengirim pesan ke agent yang disebut" {
 
 test "tanpa sebutan, pesan ke agent terakhir atau Claude Code" {
     assert targets(pane_with(.None, 0)) == [.Codex]
+    let all = pane_with(.None, 0)
+    if all.board.detail is .Some(d) {
+        let changed = d.clone()
+        for i in 0..changed.replies.len() { changed.replies[i].turn.prompt = "@semua lanjut" }
+        all.board.detail = .Some(changed)
+    }
+    assert targets(all) == [.Claude, .Codex, .Antigravity]
     let s = new_pane("/repo")
     assert targets(s) == [.Claude]
     set_draft(mut s.draft, "@agy ")

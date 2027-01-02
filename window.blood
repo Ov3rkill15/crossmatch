@@ -33,6 +33,8 @@ pub enum Act {
     /// Mengubah perintah pemeriksaan yang belum disimpan.
     CheckText { text: str },
     SaveCheck,
+    /// Menulis persona agent di kotak pesan.
+    EditPersona { agent: Agent },
     Send { request: Request },
     Frame { act: FrameAct },
     /// Membuka atau menutup peta kode.
@@ -66,6 +68,10 @@ pub enum Tab { Changes, Fits, Notes, Crew }
 @derive(Eq)
 pub struct Editing { id: i64, text: str }
 
+/// Persona yang sedang ditulis di kotak pesan, dan pesan yang menunggu di baliknya.
+@derive(Eq)
+pub struct Casting { repo: str, agent: Agent, kept: str }
+
 /// Keadaan jendela dan salinan `Board` terakhir.
 pub struct Pane {
     draft: Draft,
@@ -79,6 +85,7 @@ pub struct Pane {
     editing: Option<Editing>,
     /// Perintah pemeriksaan yang sedang diubah.
     checking: Option<str>,
+    casting: Option<Casting>,
     /// Pesan lama di chat yang terbuka ikut ditampilkan.
     older: bool,
     map: MapView,
@@ -98,7 +105,7 @@ pub struct Pane {
 
 /// Jendela kosong untuk `repo`.
 pub fn new_pane(repo: str) -> Pane {
-    Pane { draft: new_draft(), hushed: false, query: .None, tab: .Changes, picking: .None, merged: true, editing: .None, checking: .None, older: false, map: MapView {}, board: empty_board(repo), framed: false, maximized: false, faces: Faces {}, art: Map.new(), now: 0, zone: 0, step: 0 }
+    Pane { draft: new_draft(), hushed: false, query: .None, tab: .Changes, picking: .None, merged: true, editing: .None, checking: .None, casting: .None, older: false, map: MapView {}, board: empty_board(repo), framed: false, maximized: false, faces: Faces {}, art: Map.new(), now: 0, zone: 0, step: 0 }
 }
 
 /// Menu di atas kotak pesan.
@@ -117,7 +124,7 @@ pub const AGENTS: [Agent; 3] = [.Claude, .Codex, .Antigravity]
 
 /// Menu yang terbuka menurut isi kotak pesan.
 pub fn menu_of(s: Pane) -> Menu {
-    if s.hushed { return .Closed }
+    if s.hushed || s.casting is .Some(_) { return .Closed }
     let text = draft_text(s.draft)
     if text == "/" { return .Templates }
     if tag_start(text, draft_selection(s.draft).caret) is .Some(_) { .Agents } else { .Closed }
@@ -144,12 +151,14 @@ priv fn tag_start(text: str, caret: u64) -> Option<u64> {
     .None
 }
 
-/// Agent yang akan menerima pesan: yang disebut, atau yang terakhir menjawab di chat ini.
+/// Agent yang akan menerima pesan: yang disebut, semuanya jika pesan terakhir di chat ini untuk
+/// `@semua`, atau yang terakhir menjawab.
 pub fn targets(s: Pane) -> Vec<Agent> {
     let named = mentioned(draft_text(s.draft))
     if !named.is_empty() { return named }
     if s.board.detail is .Some(d) {
         if d.replies.len() > 0 {
+            if calls_all(d.replies[d.replies.len() - 1].turn.prompt) { return AGENTS[..].to_vec() }
             if parse_agent(d.replies[d.replies.len() - 1].turn.agent) is .Some(a) { return [a] }
         }
     }
@@ -173,6 +182,7 @@ pub fn choices(s: Pane) -> Vec<Choice> {
         Choice { label: "Tambah proyek", act: .Send { request: .AddProject } },
     ]
     if !s.board.plain { all.push(Choice { label: "Atur pemeriksaan kecocokan", act: .Panel { tab: .Fits } }) }
+    for a in AGENTS { all.push(Choice { label: "Persona ${agent_label(agent_name(a))}", act: .EditPersona { agent: a } }) }
     if s.board.detail is .Some(d) {
         all.push(Choice { label: "Hentikan agent di chat ini", act: .Send { request: .Stop { chat: .Some(d.task.clone()) } } })
     }
@@ -198,6 +208,7 @@ pub fn react(mut s: Pane, move act: Act) -> Vec<Todo> {
         }
         .Put { text } => {
             s.map.open = false
+            uncast(mut s)
             s.hushed = false
             edit_draft(mut s.draft, .Insert { text })
             [.Focus]
@@ -215,6 +226,10 @@ pub fn react(mut s: Pane, move act: Act) -> Vec<Todo> {
         .Escape => {
             if s.query is .Some(_) {
                 s.query = .None
+                return [.Focus]
+            }
+            if s.casting is .Some(_) {
+                uncast(mut s)
                 return [.Focus]
             }
             if s.editing is .Some(_) { s.editing = .None } else if s.checking is .Some(_) { s.checking = .None } else if menu_of(s) != .Closed { s.hushed = true }
@@ -277,6 +292,14 @@ pub fn react(mut s: Pane, move act: Act) -> Vec<Todo> {
             s.checking = .None
             [.Ask { request: .SetCheck { command } }]
         }
+        .EditPersona { agent } => {
+            let kept = match s.casting { .Some(c) => c.kept.clone(), .None => draft_text(s.draft) }
+            s.casting = .Some(Casting { repo: s.board.repo.clone(), agent, kept })
+            s.map.open = false
+            s.tab = .Crew
+            set_draft(mut s.draft, persona_of(s.board.personas, agent))
+            [.Focus]
+        }
         .Send { request } => {
             if request is .Open { .. } | .Visit { .. } { s.map = MapView {} }
             if request is .Open { .. } | .Visit { .. } { return [.Ask { request }, .Focus] }
@@ -324,7 +347,21 @@ priv fn selected(s: Pane) -> str {
     text[sel.start()..sel.end()].clone()
 }
 
+/// Kembali dari persona ke pesan yang tadi ditulis.
+priv fn uncast(mut s: Pane) {
+    let .Some(c) = s.casting.clone() else { return }
+    s.casting = .None
+    set_draft(mut s.draft, c.kept)
+}
+
 priv fn submit(mut s: Pane) -> Vec<Todo> {
+    if s.casting is .Some(c) {
+        let text = draft_text(s.draft).trim().clone()
+        if text.len() > MAX_PERSONA { return [] }
+        let request: Request = .SetPersona { repo: c.repo.clone(), agent: c.agent, text }
+        uncast(mut s)
+        return [.Ask { request }, .Focus]
+    }
     if menu_of(s) == .Templates || (menu_of(s) == .Agents && !matching(s).is_empty()) { return pick(mut s, 0) }
     let text = draft_text(s.draft).trim()
     // Hanya sebutan agent, tanpa tugas.

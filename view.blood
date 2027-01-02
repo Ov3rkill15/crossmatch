@@ -541,14 +541,25 @@ priv fn draw_composer(s: Pane, mut v: ui.View<Act>) {
     if menu != .Closed && s.query is .None { draw_menu(s, menu, mut v) }
     v.col("composer", ui.Box { style: outer }) { mut v =>
         v.col("box", ui.Box { style: box, gap: 6.0 }) { mut v =>
+            if s.casting is .Some(c) { say(mut v, "casting", "Persona ${agent_label(agent_name(c.agent))} di ${if c.repo == s.board.repo && s.board.plain { "chat biasa" } else { repo_name(c.repo) }}", 13.0, f.semi, INK) }
             // Tinggi mengikuti isi sampai tujuh baris.
             let rows = std.num.min(7, std.num.max(2, text.lines().len() + text.len() / 90 + 1))
             v.stack("field", ui.Box { h: .Fixed { pt: 8.0 + 21.0 * rows.to_f32() } }) { mut v =>
-                v.platform_field_with_hint("input", "Pesan", "Tulis tujuanmu. Ketik @ untuk memilih agent, / untuk contoh perintah", text, draft_selection(s.draft), s.draft.doc.rev(), true, ui.FieldSpec { w: .Fill, h: .Fill, font: .Some(ui.Font.sized(15.0, f.regular)), style: field, follow_caret: true })
+                v.platform_field_with_hint("input", if s.casting is .Some(_) { "Persona" } else { "Pesan" }, if s.casting is .Some(_) { "Tulis atau tempel peran untuk agent ini. Kosongkan untuk menghapusnya" } else { "Tulis tujuanmu. Ketik @ untuk memilih agent, / untuk contoh perintah" }, text, draft_selection(s.draft), s.draft.doc.rev(), true, ui.FieldSpec { w: .Fill, h: .Fill, font: .Some(ui.Font.sized(15.0, f.regular)), style: field, follow_caret: true })
                 v.on_input { move e => typed(move e) }
+            }
+            if s.casting is .Some(_) {
+                v.row("cast", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    let long = text.trim().len() > MAX_PERSONA
+                    say_wrapped(mut v, "about", if long { "Terlalu panjang, paling banyak sekitar $MAX_PERSONA huruf" } else { "Hanya dikirim ke agent ini. Shift+Enter untuk baris baru" }, 13.0, f.regular, if long { RED } else { SOFT })
+                    quiet(mut v, f, "cancel", "Batal", .Escape)
+                    button(mut v, f, "save", "Simpan persona", true, .Submit)
+                }
+                return
             }
             v.row("bar", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
                 quiet(mut v, f, "agent", "@ Agent", .Put { text: if text.is_empty() || text.ends_with(" ") || text.ends_with("\n") { "@" } else { " @" } })
+                if text.is_empty() { quiet(mut v, f, "all", "@ Semua", .Put { text: "@semua " }) }
                 if text.is_empty() { quiet(mut v, f, "slash", "/ Perintah", .Put { text: "/" }) }
                 v.space()
                 let names = [ agent_label(agent_name(a)) for a in targets(s) ]
@@ -886,6 +897,11 @@ priv fn draw_crews(s: Pane, mut v: ui.View<Act>) {
                         model_row(mut v, f, 0, "Bawaan ${agent_label(name)}", c.model.is_empty(), .UseModel { agent: c.agent, model: "" })
                         for i in 0..c.models.len() { model_row(mut v, f, i + 1, c.models[i].label, c.models[i].id == c.model, .UseModel { agent: c.agent, model: c.models[i].id.clone() }) }
                     }
+                }
+                let persona = persona_of(s.board.personas, c.agent)
+                v.row("persona", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                    say_wrapped(mut v, "text", if persona.is_empty() { "Belum ada persona" } else { "Persona: ${short(persona.replace("\n", " "), 90)}" }, 13.0, f.regular, if persona.is_empty() { FAINT } else { SOFT })
+                    quiet(mut v, f, "edit", if persona.is_empty() { "Tulis" } else { "Ubah" }, .EditPersona { agent: c.agent })
                 }
                 for i in 0..c.limits.len() { draw_limit(s, c, c.limits[i], i, mut v) }
                 if !c.checked {

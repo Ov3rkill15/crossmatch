@@ -43,6 +43,8 @@ pub enum Request {
     Chart,
     /// Memakai `command` untuk memeriksa kecocokan di proyek yang ditampilkan; kosong berarti bawaan.
     SetCheck { command: str },
+    /// Menyimpan persona `agent` di proyek `repo`; kosong berarti dihapus.
+    SetPersona { repo: str, agent: Agent, text: str },
 }
 
 /// Satu proyek di daftar.
@@ -114,6 +116,7 @@ pub struct Board {
     /// Perintah pemeriksaan pilihan pengguna, dan saran untuk proyek ini.
     check: str,
     suggested: str,
+    personas: Vec<Persona>,
     atlas: Option<Atlas>,
     branch: str,
     chats: Vec<Chat>,
@@ -127,7 +130,7 @@ pub struct Board {
 
 /// `Board` kosong untuk `repo`.
 pub fn empty_board(repo: str) -> Board {
-    Board { rev: 0, places: [], repo: repo.clone(), plain: false, crews: [], fit: .None, check: "", suggested: "", atlas: .None, branch: "", chats: [], pending: [], doing: [], detail: .None, notes: [], notice: "" }
+    Board { rev: 0, places: [], repo: repo.clone(), plain: false, crews: [], fit: .None, check: "", suggested: "", personas: [], atlas: .None, branch: "", chats: [], pending: [], doing: [], detail: .None, notes: [], notice: "" }
 }
 
 /// Giliran `id` di proyek ke-`room`; tiap proyek punya nomor giliran sendiri.
@@ -296,11 +299,13 @@ struct Room {
     /// Perintah pemeriksaan pilihan pengguna, dan saran untuk proyek ini.
     check: str,
     suggested: str,
+    personas: Vec<Persona>,
     atlas: Option<Atlas>,
 }
 
-priv fn new_room(index: u64, repo: str, plain: bool, check: str) -> Room {
-    Room { index, repo: repo.clone(), plain, ready: false, active: Map.new(), waiting: [], busy: [], doing: [], opened: .None, review: .None, notice: "", tasks: [], turns: 0, fit: .None, check: check.clone(), suggested: "", atlas: .None }
+priv fn new_room(index: u64, repo: str, plain: bool, data: str) -> Room needs { std.sys.Fs } {
+    let check = if plain { "" } else { load_check(data, repo) }
+    Room { index, repo: repo.clone(), plain, ready: false, active: Map.new(), waiting: [], busy: [], doing: [], opened: .None, review: .None, notice: "", tasks: [], turns: 0, fit: .None, check, suggested: "", personas: load_personas(data, repo), atlas: .None }
 }
 
 /// Folder kerja giliran di chat `task`.
@@ -312,8 +317,8 @@ struct Clerk { data: str, queue: AgentQueue, rooms: Vec<Room>, shown: u64, crews
 /// Melayani `inbox` sampai ditutup dan kosong, dimulai dari proyek `repo`. `data` adalah folder data
 /// Crossmatch. Kalau ada yang tidak bisa dibuka, alasannya ditampilkan di jendela.
 pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
-    let c = Clerk { data: data.clone(), queue: queue.clone(), rooms: [new_room(0, plain_home(data), true, "")], shown: 0, crews: load_crews(data) }
-    for p in recent_projects(projects_path(data)) { c.rooms.push(new_room(c.rooms.len(), p, false, load_check(data, p))) }
+    let c = Clerk { data: data.clone(), queue: queue.clone(), rooms: [new_room(0, plain_home(data), true, data)], shown: 0, crews: load_crews(data) }
+    for p in recent_projects(projects_path(data)) { c.rooms.push(new_room(c.rooms.len(), p, false, data)) }
     // Pemeriksaan pemakaian berjalan di sini. Jika foldernya gagal dibuat, pemeriksaannya yang melapor.
     let _ = std.sys.Fs.make_dir_all(plain_folder(data)) ?? ()
     for a in crews_to_check(.None) { let _ = desk.errands.try_send(.Check { agent: a }) }
@@ -361,6 +366,11 @@ pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { s
                 c.rooms[at].check = load_check(c.data, repo)
                 c.rooms[at].fit = .None
                 c.rooms[at].turns += 1
+                publish(desk, c)
+            }
+            .Ask { request: .SetPersona { repo: to, agent, text } } => {
+                save_persona(c.data, to, agent, text) catch { std.sys.IoError { path, .. } => tell(desk, "Persona tidak tersimpan: $path") }
+                for i in 0..c.rooms.len() { if c.rooms[i].repo == to { c.rooms[i].personas = load_personas(c.data, to) } }
                 publish(desk, c)
             }
             .Ask { request: .CheckUsage } => for a in AGENTS { let _ = desk.errands.try_send(.Check { agent: a }) },
@@ -412,7 +422,7 @@ priv fn ending(c: Room, id: i64, status: str) -> Option<Alert> {
 priv fn visit(desk: Desk, mut c: Clerk, repo: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let at = c.rooms.len()
     for i in 0..c.rooms.len() { if c.rooms[i].repo == repo { at = i } }
-    if at == c.rooms.len() { c.rooms.push(new_room(at, repo, false, load_check(c.data, repo))) }
+    if at == c.rooms.len() { c.rooms.push(new_room(at, repo, false, c.data)) }
     c.shown = at
     desk.board.with { mut b =>
         b.chats = []
@@ -490,6 +500,7 @@ priv fn publish(desk: Desk, c: Clerk) {
         b.fit = c.rooms[c.shown].fit.clone()
         b.check = c.rooms[c.shown].check.clone()
         b.suggested = c.rooms[c.shown].suggested.clone()
+        b.personas = c.rooms[c.shown].personas.clone()
         b.doing = c.rooms[c.shown].doing.clone()
         b.atlas = c.rooms[c.shown].atlas.clone()
     }
@@ -553,7 +564,7 @@ priv fn dispatch(desk: Desk, mut c: Room, queue: AgentQueue, crews: Vec<Crew>) n
         let .Some(w) = take(mut c.waiting, i) else { return }
         let problem = try {
             let before = if c.plain { "" } else { snapshot(open_worktree(c.repo, w.task)?)? }
-            let cmd = streaming(w.agent, agent_command(w.agent, if c.plain { .Read } else { .Edit }, w.model, prompt_for(w, c.plain, if c.plain { "" } else { notice_for(c.repo, w.task) })?, folder_of(c, w.task)))
+            let cmd = streaming(w.agent, agent_command(w.agent, if c.plain { .Read } else { .Edit }, w.model, prompt_for(w, c.plain, persona_of(c.personas, w.agent), if c.plain { "" } else { notice_for(c.repo, w.task) })?, folder_of(c, w.task)))
             cmd.env = queue.env.clone()
             if !c.plain && queue.env is .Some(env) {
                 let own = env.clone()
@@ -597,7 +608,7 @@ priv fn notice_for(repo: str, task: str) -> str needs { std.sys.Fs } {
 }
 
 /// Perintah untuk `w`, dengan memori dan jawaban yang sudah ada saat ini.
-priv fn prompt_for(w: Waiting, plain: bool, clash: str) -> str needs { sql.Db } fails { sql.Error } {
+priv fn prompt_for(w: Waiting, plain: bool, persona: str, clash: str) -> str needs { sql.Db } fails { sql.Error } {
     let history: Vec<Said> = []
     let last: i64 = 0
     let rows = recent_turns(HISTORY)?
@@ -611,7 +622,7 @@ priv fn prompt_for(w: Waiting, plain: bool, clash: str) -> str needs { sql.Db } 
         let (text, _) = split_proposals(output_of(r.id)? ?? "")
         history.push(Said { who: agent_label(r.agent), text: if text.is_empty() { "(${r.status})" } else { text } })
     }
-    chat_prompt(w.agent, plain, clash, [ n.text.clone() for n in all_notes()? ], history, w.text)
+    chat_prompt(w.agent, plain, persona, clash, [ n.text.clone() for n in all_notes()? ], history, w.text)
 }
 
 /// Mencatat pesan untuk tiap agent dan menyiapkan folder kerja chat itu.
@@ -690,7 +701,7 @@ priv fn answer(desk: Desk, mut c: Room, move request: Request, crews: Vec<Crew>)
                 desk.stopped.with { mut list => list.push(Ticket { room: c.index, id: b.id }) }
             }
         }
-        .Visit { .. } | .AddProject | .UseModel { .. } | .CheckUsage | .Chart | .SetCheck { .. } => {}
+        .Visit { .. } | .AddProject | .UseModel { .. } | .CheckUsage | .Chart | .SetCheck { .. } | .SetPersona { .. } => {}
         .Remove { task } => {
             idle(c, task)?
             c.review = .None

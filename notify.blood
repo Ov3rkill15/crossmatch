@@ -44,7 +44,7 @@ pub fn alert_for(agent: str, status: str, chat: str, place: str) -> Option<Alert
 }
 
 /// Menampilkan kabar dari `desk` sampai ditutup. Selagi jendelanya dipakai, kabarnya dilewati.
-pub fn ring(desk: Desk) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } {
+pub fn ring(desk: Desk) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     loop {
         let alert = desk.alerts.recv() catch { std.sync.ChannelClosed {} => return }
         if desk.closing.load(.Acquire) || desk.focused.load(.Acquire) { continue }

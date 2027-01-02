@@ -5,18 +5,19 @@ namespace crossmatch
 pub fn mentioned(text: str) -> Vec<Agent> {
     let out: Vec<Agent> = []
     for word in words_of(text) {
-        if mention(word) is .Some(agent) {
-            if !out.contains(agent) { out.push(agent) }
-        }
+        for agent in mention(word) { if !out.contains(agent) { out.push(agent) } }
     }
     out
 }
+
+/// Apakah `text` memanggil semua agent sekaligus.
+pub fn calls_all(text: str) -> bool { words_of(text).any({ w => w.starts_with("@semua") && mention(w).len() > 1 }) }
 
 /// `text` dalam satu baris, tanpa sebutan agent.
 pub fn plain_text(text: str) -> str {
     let kept: Vec<str> = []
     for word in words_of(text) {
-        if mention(word) is .None { kept.push(word.clone()) }
+        if mention(word).is_empty() { kept.push(word.clone()) }
     }
     std.text.join(kept, " ")
 }
@@ -31,12 +32,13 @@ priv fn words_of(text: str) -> Vec<str> {
     out
 }
 
-/// Agent dari kata seperti `@codex,`.
-priv fn mention(word: str) -> Option<Agent> {
-    if !word.starts_with("@") { return .None }
+/// Agent dari kata seperti `@codex,`; `@semua` berarti ketiganya.
+priv fn mention(word: str) -> Vec<Agent> {
+    if !word.starts_with("@") { return [] }
     let name = word[1..word.len()].clone()
     while !name.is_empty() && ",.:;!?)".contains(name[name.len() - 1..name.len()]) { name = name[0..name.len() - 1].clone() }
-    parse_agent(name)
+    if name == "semua" { return AGENTS[..].to_vec() }
+    if parse_agent(name) is .Some(agent) { [agent] } else { [] }
 }
 
 /// Awalan baris yang dipakai agent untuk mengusulkan catatan memori.
@@ -73,8 +75,8 @@ priv const MAX_SAID: u64 = 4_000
 priv const MAX_HISTORY: u64 = 40_000
 
 /// Perintah lengkap untuk `agent`: peran, memori, percakapan, lalu tugasnya. `plain` berarti chat
-/// biasa tanpa folder proyek. `clash` adalah ketidakcocokan dengan chat lain, kosong jika tidak ada.
-pub fn chat_prompt(agent: Agent, plain: bool, clash: str, notes: Vec<str>, history: Vec<Said>, text: str) -> str {
+/// biasa tanpa folder proyek. `persona` adalah peran dari pengguna untuk `agent` saja. `clash` adalah ketidakcocokan dengan chat lain, kosong jika tidak ada.
+pub fn chat_prompt(agent: Agent, plain: bool, persona: str, clash: str, notes: Vec<str>, history: Vec<Said>, text: str) -> str {
     let me = agent_label(agent_name(agent))
     let memory = if notes.is_empty() { "(kosong)" } else { std.text.join([ "- ${clip(n, 1_000)}" for n in notes ], "\n") }
     // Yang terbaru lebih penting, jadi yang dibuang adalah yang terlama.
@@ -92,10 +94,12 @@ pub fn chat_prompt(agent: Agent, plain: bool, clash: str, notes: Vec<str>, histo
     let talk = if picked.is_empty() { "(belum ada)" } else { std.text.join(picked, "\n\n") }
     let place = if plain { "Kamu ada di chat biasa bersama agent lain (Claude Code, Codex, Antigravity), bergiliran. Tidak ada proyek dan tidak ada berkas yang perlu dibaca atau diubah." } else { "Kamu bekerja di satu chat dan satu folder kerja bersama agent lain (Claude Code, Codex, Antigravity), bergiliran. Perubahan mereka sudah ada di folder ini." }
     let rules = if plain { "- Jawab dengan bahasa yang dipakai pengguna.\n- Jawab langsung di sini. Jangan membuat berkas atau menjalankan perintah." } else { "- Jangan commit, push, atau menggabungkan branch. Pengguna yang menyetujuinya.\n- Jawab dengan bahasa yang dipakai pengguna.\n- Jawab singkat: apa yang kamu ubah atau temukan, dan apa yang perlu diketahui agent berikutnya.\n- Crossmatch memeriksa kecocokan dengan chat lain selagi kamu bekerja. Hasilnya muncul di awal keluaran `blood check` dengan tanda \"Crossmatch: pemeriksaan kecocokan\". Jika ada, sesuaikan bagianmu, atau jelaskan apa yang harus diubah di chat lain.\n- Di proyek Blood, jalankan persis `blood check` atau `blood test`, sebagai perintah sendiri dan tanpa alamat lengkap. Hanya bentuk itu yang diizinkan tanpa bertanya." }
+    let role = if persona.is_empty() { "" } else { "## Persona\nPengguna memberimu peran ini. Jalani dalam cara berpikir, bekerja, dan menjawab. Agent lain punya perannya sendiri.\n$persona\n" }
     let warning = if clash.is_empty() { "" } else { "## Ketidakcocokan saat ini\n$clash\n" }
     """
     Kamu adalah $me. $place
 
+    $role
     ## Memori bersama
     ${clip(memory, 20_000)}
 
@@ -109,7 +113,7 @@ pub fn chat_prompt(agent: Agent, plain: bool, clash: str, notes: Vec<str>, histo
     ${clip(text, 30_000)}
 
     ## Aturan
-    - Kerjakan hanya bagian yang ditujukan untukmu (@${agent_name(agent)}). Kalau tidak ada pembagian, kerjakan semuanya.
+    - Kerjakan hanya bagian yang ditujukan untukmu (@${agent_name(agent)}). Kalau pesannya tidak membagi tugas, ikuti pembagian peran di persona atau aturan proyek dan biarkan bagian agent lain. Kalau itu pun tidak ada, kerjakan semuanya.
     $rules
     - Kalau ada aturan proyek baru yang berguna untuk semua agent, usulkan dengan satu baris yang diawali "$PROPOSAL". Pengguna yang memutuskan.
     """

@@ -1,0 +1,53 @@
+namespace crossmatch
+
+test "persona disimpan per proyek dan per agent, termasuk baris barunya" {
+    provide { std.sys.Host } {
+        let home = std.r#test.TempDir.with_prefix("crossmatch-data")?
+        defer home.close_quiet()
+        let data = home.path().clone()
+        save_persona(data, "/a", .Claude, " Arsitek.\n\nTegas\tdan singkat é. ")?
+        save_persona(data, "/a", .Codex, "Penguji")?
+        save_persona(data, "/a/b", .Claude, "Lain")?
+        assert persona_of(load_personas(data, "/a"), .Claude) == "Arsitek.\n\nTegas\tdan singkat é."
+        assert persona_of(load_personas(data, "/a"), .Codex) == "Penguji"
+        assert persona_of(load_personas(data, "/a"), .Antigravity).is_empty()
+        save_persona(data, "/a", .Claude, "")?
+        assert load_personas(data, "/a") == [Persona { agent: .Codex, text: "Penguji" }]
+        assert persona_of(load_personas(data, "/a/b"), .Claude) == "Lain"
+        let refused = try { save_persona(data, "/a", .Codex, std.text.repeat("x", MAX_PERSONA + 1))?; false } catch { std.sys.IoError { .. } => true }
+        assert refused && persona_of(load_personas(data, "/a"), .Codex) == "Penguji"
+    }
+}
+
+test "persona hanya ada di perintah agent yang bersangkutan" {
+    let with = chat_prompt(.Claude, false, "Arsitek yang tegas", "", [], [], "halo")
+    assert with.contains("## Persona") && with.contains("Arsitek yang tegas")
+    assert !chat_prompt(.Codex, false, "", "", [], [], "halo").contains("## Persona")
+}
+
+test "persona ditulis di kotak pesan tanpa menghilangkan pesan yang belum dikirim" {
+    let s = new_pane("/repo")
+    s.board.personas = [Persona { agent: .Codex, text: "Penguji" }]
+    let _ = react(mut s, .Type { edit: .Insert { text: "pesan @" } })
+    assert react(mut s, .EditPersona { agent: .Codex }) == [.Focus]
+    assert draft_text(s.draft) == "Penguji"
+    // Pindah agent tidak menganggap persona tadi sebagai pesan.
+    let _ = react(mut s, .EditPersona { agent: .Claude })
+    assert draft_text(s.draft).is_empty() && menu_of(s) == .Closed
+    let _ = react(mut s, .Type { edit: .Insert { text: "Arsitek\n@codex itu penguji" } })
+    assert menu_of(s) == .Closed
+    // Proyek yang ditampilkan berganti, tetapi personanya tetap untuk proyek semula.
+    s.board.repo = "/lain"
+    assert react(mut s, .Submit) == [.Ask { request: .SetPersona { repo: "/repo", agent: .Claude, text: "Arsitek\n@codex itu penguji" } }, .Focus]
+    assert draft_text(s.draft) == "pesan @" && s.casting is .None
+}
+
+test "persona yang terlalu panjang tetap di kotak, dan batal mengembalikan pesan" {
+    let s = new_pane("/repo")
+    let _ = react(mut s, .Type { edit: .Insert { text: "pesan" } })
+    let _ = react(mut s, .EditPersona { agent: .Claude })
+    let _ = react(mut s, .Type { edit: .Insert { text: std.text.repeat("x", MAX_PERSONA + 1) } })
+    assert react(mut s, .Submit).is_empty() && s.casting is .Some(_)
+    let _ = react(mut s, .Escape)
+    assert s.casting is .None && draft_text(s.draft) == "pesan"
+}
