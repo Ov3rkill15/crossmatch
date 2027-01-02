@@ -556,7 +556,7 @@ pub fn run_desk(data: str, repo: str) -> u8 needs { ui.WindowHost, Frame, Paint,
 /// Jeda paling lama sebelum jendela memeriksa kabar baru dan sinyal, saat diam dan saat ada agent
 /// yang bekerja.
 priv const POLL_MS: u64 = 200
-priv const BUSY_POLL_MS: u64 = 120
+priv const BUSY_POLL_MS: u64 = 200
 
 /// Berkas huruf biasa, tebal, dan kode di folder `font` milik Crossmatch.
 priv const FONTS: [str; 3] = ["HankenGrotesk.ttf", "HankenGrotesk-SemiBold.ttf", "JetBrainsMono.ttf"]
