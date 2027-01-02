@@ -99,6 +99,23 @@ int32_t crossmatch_frame_maximized(void) {
     return 0;
 }
 
+// 1 jika jendela ini, atau anaknya, yang sedang menerima ketikan; -1 jika tidak diketahui.
+int32_t crossmatch_frame_active(void) {
+    if (!window || xcb_connection_has_error(conn)) return -1;
+    xcb_get_input_focus_reply_t *f = xcb_get_input_focus_reply(conn, xcb_get_input_focus(conn), NULL);
+    if (!f) return -1;
+    xcb_window_t at = f->focus;
+    free(f);
+    for (int depth = 0; at > 1 && at != root && depth < 4; depth++) {
+        if (at == window) return 1;
+        xcb_query_tree_reply_t *t = xcb_query_tree_reply(conn, xcb_query_tree(conn, at), NULL);
+        if (!t) return 0;
+        at = t->parent;
+        free(t);
+    }
+    return 0;
+}
+
 // Menyerahkan seretan ke pengelola jendela. `direction` menurut _NET_WM_MOVERESIZE: 0-7 sisi dan
 // sudut searah jarum jam dari kiri atas, 8 menggeser.
 int32_t crossmatch_frame_drag(uint32_t direction) {

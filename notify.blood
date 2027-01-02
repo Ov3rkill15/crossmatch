@@ -1,0 +1,59 @@
+/// Notifikasi desktop saat agent selesai dan jendela Crossmatch tidak sedang dipakai.
+namespace crossmatch
+
+@derive(Eq)
+pub struct Alert { title: str, body: str }
+
+/// Notifikasi Windows. Teksnya dikirim sebagai base64 dan dimasukkan sebagai isi simpul XML, jadi
+/// judul chat tidak pernah dibaca sebagai skrip. Nama Crossmatch dipakai jika pintasannya sudah
+/// mendaftarkannya; kalau belum, Windows menampilkannya sebagai PowerShell.
+priv const TOAST: str = """
+$$ErrorActionPreference = 'Stop'
+function Plain($$x) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($$x)) }
+[void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
+$$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(1)
+$$lines = $$xml.GetElementsByTagName('text')
+[void]$$lines.Item(0).AppendChild($$xml.CreateTextNode((Plain 'TITLE')))
+[void]$$lines.Item(1).AppendChild($$xml.CreateTextNode((Plain 'BODY')))
+$$app = 'Crossmatch'
+if (-not (Test-Path 'HKCU:\\Software\\Classes\\AppUserModelId\\Crossmatch')) { $$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe' }
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($$app).Show((New-Object Windows.UI.Notifications.ToastNotification $$xml))
+"""
+
+/// Skrip Windows untuk `alert`.
+pub fn toast_script(alert: Alert) -> str {
+    TOAST.replace("'TITLE'", "'${base64(alert.title)}'").replace("'BODY'", "'${base64(alert.body)}'")
+}
+
+priv fn base64(text: str) -> str {
+    let raw = std.bytes.of_str(text)
+    std.enc.base64_str(raw.view_of(), .Standard)
+}
+
+/// Kabar untuk giliran `agent` yang berakhir dengan `status`; `.None` jika pengguna sendiri yang
+/// menghentikannya.
+pub fn alert_for(agent: str, status: str, chat: str, place: str) -> Option<Alert> {
+    let who = agent_label(agent)
+    let title = match status {
+        "selesai" => "$who selesai",
+        "batas waktu" => "$who kehabisan waktu",
+        "dibatalkan" => return .None,
+        _ => "$who gagal",
+    }
+    .Some(Alert { title, body: "${clip(chat, 100)}\n$place" })
+}
+
+/// Menampilkan kabar dari `desk` sampai ditutup. Selagi jendelanya dipakai, kabarnya dilewati.
+pub fn ring(desk: Desk) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Env } {
+    loop {
+        let alert = desk.alerts.recv() catch { std.sync.ChannelClosed {} => return }
+        if desk.closing.load(.Acquire) || desk.focused.load(.Acquire) { continue }
+        let cmd = if std.sys.Fs.exists(POWERSHELL) ?? false {
+            std.sys.argv_command([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", toast_script(alert)])
+        } else {
+            std.sys.argv_command(["notify-send", "--app-name=Crossmatch", "--", alert.title, alert.body])
+        }
+        // Tanpa layanan notifikasi, hasilnya tetap terlihat di jendela.
+        let _ = run_agent(cmd, 20_000_000_000, { => desk.closing.load(.Acquire) }) catch { std.sys.IoError { .. } => continue }
+    }
+}

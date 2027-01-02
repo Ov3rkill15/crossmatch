@@ -368,14 +368,17 @@ pub fn run_desk(data: str, repo: str) -> u8 needs { ui.WindowHost, Frame, Paint,
         let clerk = fork { serve_desk(desk, data, repo, queue) }
         let helper = fork { run_errands(desk, data, zone) }
         let watcher = fork { watch_fit(desk, queue) }
+        let bell = fork { ring(desk) }
         let team = fork { std.tasks.for_n_unordered(MAX_PARALLEL, MAX_PARALLEL) { _ => work(desk) } }
         code = show_pane(desk, signals, data, repo, framed, zone)
         // Pekerja menghentikan agent-nya, mencatat hasilnya, lalu juru tulis selesai.
         desk.closing.store(true, .Release)
         std.sync.Channel.close(desk.works)
         std.sync.Channel.close(desk.errands)
+        std.sync.Channel.close(desk.alerts)
         team.join()
         helper.join()
+        bell.join()
         watcher.join()
         std.sync.Channel.close(desk.inbox)
         clerk.join()
@@ -431,6 +434,8 @@ priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: s
             pane.maximized = !pane.maximized
             r.invalidate_all()
         }
+        // Jika tidak diketahui, kabarnya tetap ditampilkan.
+        desk.focused.store(pane.framed && Frame.active() == 1, .Release)
         let now = std.sys.Clock.now()
         let busy = pane.board.pending.any({ t => t.status == "berjalan" })
         r.set_idle_wait_ms(if busy { BUSY_POLL_MS } else { POLL_MS })

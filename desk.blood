@@ -92,6 +92,13 @@ pub struct Detail {
     review: Option<Review>,
 }
 
+/// Langkah terakhir giliran `id` yang sedang berjalan.
+@derive(Eq)
+pub struct Doing { id: i64, steps: Vec<str> }
+
+/// Langkah yang disimpan per giliran.
+priv const MAX_STEPS: u64 = 6
+
 /// Yang ditampilkan jendela. `rev` naik setiap kali isinya diperbarui.
 @derive(Eq)
 pub struct Board {
@@ -112,6 +119,7 @@ pub struct Board {
     chats: Vec<Chat>,
     /// Giliran yang sedang berjalan atau menunggu, dari semua chat.
     pending: Vec<Turn>,
+    doing: Vec<Doing>,
     detail: Option<Detail>,
     notes: Vec<Note>,
     notice: str,
@@ -119,7 +127,7 @@ pub struct Board {
 
 /// `Board` kosong untuk `repo`.
 pub fn empty_board(repo: str) -> Board {
-    Board { rev: 0, places: [], repo: repo.clone(), plain: false, crews: [], fit: .None, check: "", suggested: "", atlas: .None, branch: "", chats: [], pending: [], detail: .None, notes: [], notice: "" }
+    Board { rev: 0, places: [], repo: repo.clone(), plain: false, crews: [], fit: .None, check: "", suggested: "", atlas: .None, branch: "", chats: [], pending: [], doing: [], detail: .None, notes: [], notice: "" }
 }
 
 /// Giliran `id` di proyek ke-`room`; tiap proyek punya nomor giliran sendiri.
@@ -133,6 +141,8 @@ struct Work { ticket: Ticket, agent: Agent, cmd: std.sys.Command, limit_ns: u64 
 enum Event {
     Ask { request: Request },
     Began { ticket: Ticket },
+    /// Satu langkah agent yang masih bekerja.
+    Heard { ticket: Ticket, text: str },
     /// `used` adalah agent yang sempat dijalankan.
     Ended { ticket: Ticket, used: Option<Agent>, status: str, output: str },
     Checked { crew: Crew },
@@ -159,6 +169,9 @@ pub struct Desk {
     stopped: std.sync.Mutex<Vec<Ticket>>,
     /// Jendela ditutup; semua agent dihentikan.
     closing: std.sync.Atomic<bool>,
+    /// Kabar untuk notifikasi, dan apakah pengguna sedang memakai jendelanya.
+    alerts: std.sync.Channel<Alert>,
+    focused: std.sync.Atomic<bool>,
 }
 
 /// Meja kosong untuk `repo`.
@@ -171,15 +184,18 @@ pub fn new_desk(repo: str) -> Desk {
         watched: std.sync.Mutex.new<Vec<Watch>>([]),
         stopped: std.sync.Mutex.new<Vec<Ticket>>([]),
         closing: std.sync.Atomic.new(false),
+        alerts: std.sync.Channel.new<Alert>(0),
+        focused: std.sync.Atomic.new(false),
     }
 }
 
 /// Melepas `desk` setelah juru tulis dan semua pekerja selesai.
 pub fn release_desk(move desk: Desk) {
-    let Desk { inbox, works, errands, board, watched, stopped, closing: _ } = move desk
+    let Desk { inbox, works, errands, board, watched, stopped, closing: _, alerts, focused: _ } = move desk
     std.sync.Channel.release(move inbox)
     std.sync.Channel.release(move works)
     std.sync.Channel.release(move errands)
+    std.sync.Channel.release(move alerts)
     let _ = std.sync.Mutex.into_inner(move board)
     let _ = std.sync.Mutex.into_inner(move watched)
     let _ = std.sync.Mutex.into_inner(move stopped)
@@ -201,8 +217,12 @@ pub fn work(desk: Desk) needs { std.sys.Process, std.sys.Clock } {
         }
         let _ = desk.inbox.try_send(.Began { ticket })
         let (status, output) = try {
-            let run = run_agent(job.cmd, job.limit_ns, { => is_stopped(desk, ticket) })?
-            (status_text(run.end), agent_output(run))
+            let run = run_agent_live(job.cmd, job.limit_ns, { => is_stopped(desk, ticket) }, { line =>
+                for h in hear(job.agent, line, job.cmd.cwd) {
+                    if step_text(h) is .Some(text) { let _ = desk.inbox.try_send(.Heard { ticket, text }) }
+                }
+            })?
+            (status_text(run.end), agent_output(final_answer(job.agent, run)))
         } catch {
             e => ("gagal", "gagal dijalankan: ${e.path}"),
         }
@@ -251,7 +271,7 @@ priv fn is_stopped(desk: Desk, ticket: Ticket) -> bool {
 struct Waiting { id: i64, task: str, agent: Agent, model: str, text: str }
 
 /// Giliran yang ada di pekerja. `before` adalah isi folder kerja sebelum giliran itu.
-struct Busy { id: i64, task: str, before: str }
+struct Busy { id: i64, task: str, agent: Agent, text: str, before: str }
 
 /// Satu proyek, atau chat biasa.
 struct Room {
@@ -265,6 +285,7 @@ struct Room {
     active: Map<i64, bool>,
     waiting: Vec<Waiting>,
     busy: Vec<Busy>,
+    doing: Vec<Doing>,
     opened: Option<str>,
     review: Option<Review>,
     notice: str,
@@ -279,7 +300,7 @@ struct Room {
 }
 
 priv fn new_room(index: u64, repo: str, plain: bool, check: str) -> Room {
-    Room { index, repo: repo.clone(), plain, ready: false, active: Map.new(), waiting: [], busy: [], opened: .None, review: .None, notice: "", tasks: [], turns: 0, fit: .None, check: check.clone(), suggested: "", atlas: .None }
+    Room { index, repo: repo.clone(), plain, ready: false, active: Map.new(), waiting: [], busy: [], doing: [], opened: .None, review: .None, notice: "", tasks: [], turns: 0, fit: .None, check: check.clone(), suggested: "", atlas: .None }
 }
 
 /// Folder kerja giliran di chat `task`.
@@ -349,14 +370,42 @@ pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { s
                 publish(desk, c)
             }
             .Began { ticket } => attend(desk, mut c, ticket.room, .Some(.Began { ticket })),
+            .Heard { ticket, text } => {
+                note_step(mut c.rooms[ticket.room].doing, ticket.id, text)
+                publish(desk, c)
+            }
             .Ended { ticket, used, status, output } => {
+                let alert = ending(c.rooms[ticket.room], ticket.id, status)
+                c.rooms[ticket.room].doing.retain({ d => d.id != ticket.id })
                 attend(desk, mut c, ticket.room, .Some(.Ended { ticket, used, status, output }))
+                if alert is .Some(a) { let _ = desk.alerts.try_send(a) }
                 // Pemakaiannya baru saja berubah.
                 for a in crews_to_check(used) { if a == .Antigravity || desk.errands.len() < AGENTS.len() { let _ = desk.errands.try_send(.Check { agent: a }) } }
             }
             .Ask { request } => attend(desk, mut c, c.shown, .Some(.Ask { request })),
         }
     }
+}
+
+/// Menambah satu langkah untuk giliran `id` dan membuang yang terlama.
+priv fn note_step(mut list: Vec<Doing>, id: i64, text: str) {
+    for i in 0..list.len() {
+        if list[i].id != id { continue }
+        list[i].steps.push(text.clone())
+        if list[i].steps.len() > MAX_STEPS { let _ = take(mut list[i].steps, 0) }
+        return
+    }
+    list.push(Doing { id, steps: [text.clone()] })
+}
+
+/// Kabar jika giliran `id` adalah yang terakhir di chat-nya; yang masih ada lanjutannya tidak dikabarkan.
+priv fn ending(c: Room, id: i64, status: str) -> Option<Alert> {
+    for b in c.busy {
+        if b.id != id { continue }
+        if c.waiting.any({ w => w.task == b.task }) { return .None }
+        return alert_for(agent_name(b.agent), status, plain_text(printable(b.text)), if c.plain { "Chat biasa" } else { repo_name(c.repo) })
+    }
+    .None
 }
 
 /// Menampilkan proyek `repo`, dan menambahkannya ke daftar jika baru.
@@ -441,6 +490,7 @@ priv fn publish(desk: Desk, c: Clerk) {
         b.fit = c.rooms[c.shown].fit.clone()
         b.check = c.rooms[c.shown].check.clone()
         b.suggested = c.rooms[c.shown].suggested.clone()
+        b.doing = c.rooms[c.shown].doing.clone()
         b.atlas = c.rooms[c.shown].atlas.clone()
     }
 }
@@ -469,7 +519,7 @@ priv fn handle(desk: Desk, mut c: Room, move event: Event, crews: Vec<Crew>) nee
             answer(desk, mut c, move request, crews)?
         }
         // Ditangani juru tulis sendiri.
-        .Checked { .. } | .Fitted { .. } | .Charted { .. } | .Trouble { .. } => {}
+        .Checked { .. } | .Fitted { .. } | .Charted { .. } | .Trouble { .. } | .Heard { .. } => {}
     }
 }
 
@@ -503,14 +553,14 @@ priv fn dispatch(desk: Desk, mut c: Room, queue: AgentQueue, crews: Vec<Crew>) n
         let .Some(w) = take(mut c.waiting, i) else { return }
         let problem = try {
             let before = if c.plain { "" } else { snapshot(open_worktree(c.repo, w.task)?)? }
-            let cmd = agent_command(w.agent, if c.plain { .Read } else { .Edit }, w.model, prompt_for(w, c.plain, if c.plain { "" } else { notice_for(c.repo, w.task) })?, folder_of(c, w.task))
+            let cmd = streaming(w.agent, agent_command(w.agent, if c.plain { .Read } else { .Edit }, w.model, prompt_for(w, c.plain, if c.plain { "" } else { notice_for(c.repo, w.task) })?, folder_of(c, w.task)))
             cmd.env = queue.env.clone()
             if !c.plain && queue.env is .Some(env) {
                 let own = env.clone()
                 own.push("CROSSMATCH_NOTICE=${notice_path(c.repo, w.task)}")
                 cmd.env = .Some(own)
             }
-            c.busy.push(Busy { id: w.id, task: w.task.clone(), before })
+            c.busy.push(Busy { id: w.id, task: w.task.clone(), agent: w.agent, text: w.text.clone(), before })
             let _ = desk.works.try_send(Work { ticket: Ticket { room: c.index, id: w.id }, agent: w.agent, cmd, limit_ns: TURN_LIMIT_NS })
             ""
         } catch {

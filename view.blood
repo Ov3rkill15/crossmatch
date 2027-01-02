@@ -397,6 +397,12 @@ pub fn retry(b: Board, r: Reply) -> Option<Request> {
     .Some(.Send { chat: .Some(r.turn.task.clone()), text: r.turn.prompt.clone(), agents: [agent] })
 }
 
+/// Langkah terakhir giliran `id` yang masih berjalan.
+pub fn steps_of(b: Board, id: i64) -> Vec<str> {
+    for d in b.doing { if d.id == id { return d.steps.clone() } }
+    []
+}
+
 priv fn draw_reply(s: Pane, r: Reply, mut v: ui.View<Act>) {
     let f = s.faces
     let busy = r.turn.status == "berjalan"
@@ -413,9 +419,11 @@ priv fn draw_reply(s: Pane, r: Reply, mut v: ui.View<Act>) {
             let model = ""
             for c in s.board.crews { if agent_name(c.agent) == r.turn.agent { for m in c.models { if m.id == r.turn.model { model = m.label.clone() } } } }
             head_line(s, agent_label(r.turn.agent), if model.is_empty() { state } else { "$model, $state" }, mut v)
-            if r.text.is_empty() {
+            let steps = steps_of(s.board, r.turn.id)
+            for i in 0..steps.len() { say_full(mut v, s.art, "step$i", steps[i], 13.5, f.regular, if i + 1 == steps.len() { INK } else { FAINT }, talk_width(s, mut v)) }
+            if r.text.is_empty() && steps.is_empty() {
                 let empty = match r.turn.status {
-                    "berjalan" => "Sedang mengerjakan. Jawabannya muncul setelah selesai.",
+                    "berjalan" => if r.turn.agent == "agy" { "Sedang mengerjakan. Jawabannya muncul setelah selesai." } else { "Sedang mulai." },
                     "menunggu" => "Mulai setelah agent sebelumnya selesai.",
                     x if x == LOST => "Crossmatch berhenti sebelum agent selesai. Perubahan yang sempat ditulis masih ada di chat ini.",
                     _ => "Tidak ada jawaban.",

@@ -240,7 +240,7 @@ test "chat biasa hanya membaca, dan proyek lain tetap bekerja" {
         }
         release_desk(move desk)
         assert seen[0].places[1].active == 1
-        assert args[0] == "--model" && args[1] == "opus" && args.contains("manual") && !args.contains("acceptEdits")
+        assert args.contains("--model") && args.contains("opus") && args.contains("manual") && !args.contains("acceptEdits")
         assert cwd == std.path.join(lounge, "ruang")
         let .Some(chat) = seen[1].detail else { assert false; return }
         assert chat.replies[0].text == "baik" && chat.replies[0].turn.model == "opus" && chat.diff is .None

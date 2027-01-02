@@ -1,0 +1,14 @@
+namespace crossmatch
+
+test "judul chat tidak bisa menjadi bagian skrip notifikasi" {
+    let script = toast_script(Alert { title: "'); Remove-Item x; ('", body: "BODY $$(calc)" })
+    assert !script.contains("Remove-Item") && !script.contains("calc")
+    assert script.contains("Plain 'Jyk7IFJlbW92ZS1JdGVtIHg7ICgn'")
+}
+
+test "kabar hanya untuk giliran yang berakhir sendiri" {
+    let .Some(a) = alert_for("claude", "selesai", "tulis fitur", "toko") else { assert false; return }
+    assert a == (Alert { title: "Claude Code selesai", body: "tulis fitur\ntoko" })
+    assert alert_for("codex", "gagal", "x", "toko") is .Some(_)
+    assert alert_for("codex", "dibatalkan", "x", "toko") is .None
+}

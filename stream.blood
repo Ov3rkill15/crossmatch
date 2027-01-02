@@ -1,0 +1,168 @@
+/// Yang sedang dikerjakan agent, dibaca dari keluaran JSON per baris milik CLI resminya.
+namespace crossmatch
+
+/// Kabar dari satu baris keluaran.
+@derive(Eq)
+pub enum Heard {
+    /// Baris yang dikenal tetapi tidak perlu ditampilkan.
+    Quiet,
+    /// Alat yang dipakai agent.
+    Step { text: str },
+    /// Ucapan agent di tengah pekerjaan.
+    Say { text: str },
+    /// Jawaban akhirnya.
+    Answer { text: str },
+    Trouble { text: str },
+}
+
+/// Apakah `agent` bisa melaporkan kemajuannya di sini.
+pub fn streams(agent: Agent) -> bool { agent != .Antigravity }
+
+/// `cmd` milik `agent` dengan keluaran per baris.
+pub fn streaming(agent: Agent, cmd: std.sys.Command) -> std.sys.Command {
+    let out = cmd.clone()
+    let extra: Vec<str> = match agent {
+        .Claude => ["--output-format", "stream-json", "--verbose"],
+        .Codex => ["--json"],
+        .Antigravity => [],
+    }
+    // Codex menerimanya setelah subperintah `exec`.
+    let at: u64 = if agent == .Codex { 1 } else { 0 }
+    let args = cmd.args[0..at].to_vec()
+    for a in extra { args.push(a.clone()) }
+    for a in cmd.args[at..cmd.args.len()] { args.push(a.clone()) }
+    out.args = args
+    out
+}
+
+/// Kabar di satu `line`; kosong jika bukan keluaran JSON yang dikenal. `cwd` dihilangkan dari nama
+/// berkas.
+pub fn hear(agent: Agent, line: str, cwd: str) -> Vec<Heard> {
+    if !line.starts_with("{") { return [] }
+    try {
+        match agent {
+            .Claude => hear_claude(line, cwd)?,
+            .Codex => hear_codex(line, cwd)?,
+            .Antigravity => [],
+        }
+    } catch { std.json.Bad { .. } => [] }
+}
+
+priv fn hear_claude(line: str, cwd: str) -> Vec<Heard> fails { std.json.Bad } {
+    let raw = std.bytes.of_str(line)
+    let c = std.json.Cursor.new(raw.view_of())
+    let kind = c.str_or("type", "")?
+    if kind == "result" { return [Heard.Answer { text: c.str_or("result", "")? }] }
+    if kind.is_empty() { return [] }
+    if kind != "assistant" { return [Heard.Quiet] }
+    let out: Vec<Heard> = [Heard.Quiet]
+    let parts = c.field("message")?.field("content")?
+    while parts.next_elem()? is .Some(p) {
+        match p.str_or("type", "")? {
+            "text" => out.push(.Say { text: p.str_or("text", "")? }),
+            "tool_use" => {
+                let name = p.str_or("name", "")?
+                let .Some(input) = p.opt_field("input")? else { continue }
+                let file = near(input.str_or("file_path", "")?, cwd)
+                let text = match name {
+                    "Read" => "Membaca $file",
+                    "Edit" | "MultiEdit" => "Mengubah $file",
+                    "Write" => "Menulis $file",
+                    "Bash" => "Menjalankan ${input.str_or("command", "")?}",
+                    "Grep" | "Glob" => "Mencari ${input.str_or("pattern", "")?}",
+                    "WebSearch" => "Mencari di web: ${input.str_or("query", "")?}",
+                    "Task" | "Agent" => "Meminta bantuan agent lain: ${input.str_or("description", "")?}",
+                    _ => "Memakai $name",
+                }
+                out.push(.Step { text })
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+priv fn hear_codex(line: str, cwd: str) -> Vec<Heard> fails { std.json.Bad } {
+    let raw = std.bytes.of_str(line)
+    let c = std.json.Cursor.new(raw.view_of())
+    let kind = c.str_or("type", "")?
+    if kind.is_empty() { return [] }
+    if kind == "error" { return [Heard.Trouble { text: c.str_or("message", "")? }] }
+    if kind == "turn.failed" {
+        let .Some(e) = c.opt_field("error")? else { return [Heard.Quiet] }
+        return [Heard.Trouble { text: e.str_or("message", "")? }]
+    }
+    if kind != "item.started" && kind != "item.completed" { return [Heard.Quiet] }
+    let item = c.field("item")?
+    let started = kind == "item.started"
+    match item.str_or("type", "")? {
+        "agent_message" => {
+            let text = item.str_or("text", "")?
+            if started { [Heard.Quiet] } else if item.str_or("phase", "")? == "final_answer" { [Heard.Answer { text }] } else { [Heard.Say { text }] }
+        }
+        "command_execution" => if started { [Heard.Step { text: "Menjalankan ${bare_command(item.str_or("command", "")?)}" }] } else { [Heard.Quiet] },
+        "file_change" => {
+            // Selalu dilaporkan saat selesai; awalnya tidak selalu ada.
+            if started { return [Heard.Quiet] }
+            let names: Vec<str> = []
+            if item.opt_field("changes")? is .Some(found) {
+                let list = found
+                while list.next_elem()? is .Some(x) { names.push(near(x.str_or("path", "")?, cwd)) }
+            }
+            [Heard.Step { text: "Mengubah ${std.text.join(names, ", ")}" }]
+        }
+        "web_search" => if started { [Heard.Quiet] } else { [Heard.Step { text: "Mencari di web: ${item.str_or("query", "")?}" }] },
+        "mcp_tool_call" => if started { [Heard.Step { text: "Memakai ${item.str_or("tool", "")?}" }] } else { [Heard.Quiet] },
+        _ => [Heard.Quiet],
+    }
+}
+
+/// `path` relatif terhadap `cwd` jika ada di dalamnya.
+priv fn near(path: str, cwd: str) -> str {
+    if !cwd.is_empty() && path.starts_with("$cwd/") { path[cwd.len() + 1..path.len()].clone() } else { path.clone() }
+}
+
+/// Perintah Codex tanpa shell pembungkusnya.
+priv fn bare_command(text: str) -> str {
+    let shell = "/bin/bash -lc "
+    if !text.starts_with(shell) { return text.clone() }
+    let rest = text[shell.len()..text.len()]
+    if rest.len() > 1 && (rest.starts_with("'") && rest.ends_with("'") || rest.starts_with("\"") && rest.ends_with("\"")) { rest[1..rest.len() - 1].clone() } else { rest.clone() }
+}
+
+/// `heard` dalam satu baris untuk jendela, atau `.None` jika tidak perlu ditampilkan. Jawaban akhir
+/// tampil sebagai jawaban, bukan sebagai langkah.
+pub fn step_text(heard: Heard) -> Option<str> {
+    let text = match heard {
+        .Step { text } | .Say { text } => text.clone(),
+        .Quiet | .Answer { .. } | .Trouble { .. } => "",
+    }
+    for line in printable(text).lines() {
+        let bare = line.trim()
+        if !bare.is_empty() && !bare.starts_with(PROPOSAL) { return .Some(clip(bare, 160)) }
+    }
+    .None
+}
+
+/// `run` dengan stdout berisi jawaban agent, seperti tanpa keluaran per baris. Jika tidak ada
+/// jawaban akhir, misalnya karena dihentikan, ucapan terakhirnya yang dipakai.
+pub fn final_answer(agent: Agent, run: AgentRun) -> AgentRun {
+    let known = false
+    let answer = ""
+    let said = ""
+    let trouble = ""
+    for line in run.stdout.lines() {
+        for h in hear(agent, line, "") {
+            known = true
+            match h {
+                .Answer { text } => answer = text.clone(),
+                .Say { text } => if !text.trim().is_empty() { said = text.clone() },
+                .Trouble { text } => trouble = text.clone(),
+                .Quiet | .Step { .. } => {}
+            }
+        }
+    }
+    if !known { return run.clone() }
+    let text = if !answer.trim().is_empty() { answer } else if trouble.is_empty() { said } else { "$said\n$trouble".trim().clone() }
+    AgentRun { pid: run.pid, end: run.end, elapsed_ns: run.elapsed_ns, stdout: text, stderr: run.stderr.clone() }
+}

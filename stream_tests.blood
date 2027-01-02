@@ -1,0 +1,70 @@
+namespace crossmatch
+
+// Baris di bawah dipotong dari keluaran asli Claude Code 2.1.358 dan Codex CLI 0.180.0.
+priv const CLAUDE: [str; 6] = [
+    "{\"type\":\"system\",\"subtype\":\"init\",\"cwd\":\"/w\"}",
+    "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"thinking\",\"thinking\":\"\"}]}}",
+    "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"Edit\",\"input\":{\"replace_all\":false,\"file_path\":\"/w/a.txt\",\"old_string\":\"x\"}}]}}",
+    "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":\"ok\"}]}}",
+    "{\"type\":\"assistant\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Saya cek dulu.\\nLalu lanjut.\"}]}}",
+    "{\"duration_api_ms\":5089,\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Sudah \\\"jadi\\\".\"}",
+]
+priv const CODEX: [str; 6] = [
+    "{\"type\":\"thread.started\",\"thread_id\":\"x\"}",
+    "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"agent_message\",\"text\":\"Saya cek isi `a.txt` dulu.\",\"phase\":\"commentary\"}}",
+    "{\"type\":\"item.started\",\"item\":{\"id\":\"item_2\",\"type\":\"command_execution\",\"command\":\"/bin/bash -lc 'cat -A a.txt'\",\"aggregated_output\":\"\",\"exit_code\":null,\"status\":\"in_progress\"}}",
+    "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_2\",\"type\":\"command_execution\",\"command\":\"/bin/bash -lc 'cat -A a.txt'\",\"aggregated_output\":\"halo$$\\n\",\"exit_code\":0,\"status\":\"completed\"}}",
+    "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_5\",\"type\":\"agent_message\",\"text\":\"Selesai.\",\"phase\":\"final_answer\"}}",
+    "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":1}}",
+]
+
+priv fn heard_from(agent: Agent, lines: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in lines { for h in hear(agent, l, "/w") { if step_text(h) is .Some(t) { out.push(t) } } }
+    out
+}
+
+priv fn ended(stdout: str, end: End) -> AgentRun { AgentRun { pid: 1, end, elapsed_ns: 1, stdout: stdout.clone(), stderr: "" } }
+
+test "langkah dan jawaban terbaca dari keluaran asli" {
+    assert heard_from(.Claude, CLAUDE) == ["Mengubah a.txt", "Saya cek dulu."]
+    assert heard_from(.Codex, CODEX) == ["Saya cek isi `a.txt` dulu.", "Menjalankan cat -A a.txt"]
+    let done: End = .Exited { exit: .Code { code: 0 } }
+    assert final_answer(.Claude, ended(std.text.join(CLAUDE[..].to_vec(), "\n"), done)).stdout == "Sudah \"jadi\"."
+    assert final_answer(.Codex, ended(std.text.join(CODEX[..].to_vec(), "\n"), done)).stdout == "Selesai."
+}
+
+test "giliran yang dihentikan menyimpan ucapan terakhir, bukan JSON" {
+    assert final_answer(.Claude, ended(std.text.join(CLAUDE[0..5].to_vec(), "\n"), .Cancelled)).stdout == "Saya cek dulu.\nLalu lanjut."
+    let cut = "${CODEX[0]}\n{\"type\":\"item.comp"
+    assert final_answer(.Codex, ended(cut, .TimedOut)).stdout.is_empty()
+    let failed = "${CODEX[0]}\n{\"type\":\"turn.failed\",\"error\":{\"message\":\"kuota habis\"}}"
+    assert final_answer(.Codex, ended(failed, .Exited { exit: .Code { code: 1 } })).stdout == "kuota habis"
+}
+
+test "keluaran yang bukan JSON dibiarkan" {
+    let done: End = .Exited { exit: .Code { code: 1 } }
+    assert final_answer(.Claude, ended("Please run /login", done)).stdout == "Please run /login"
+    assert final_answer(.Antigravity, ended("{\"type\":\"result\"}", done)).stdout == "{\"type\":\"result\"}"
+    assert hear(.Codex, "{rusak", "").is_empty()
+}
+
+test "izin dan perintah agent tidak berubah oleh keluaran per baris" {
+    let claude = streaming(.Claude, agent_command(.Claude, .Edit, "opus", "x", "/w"))
+    assert claude.cwd == "/w" && claude.args == ["--output-format", "stream-json", "--verbose", "--model", "opus", "--permission-mode", "acceptEdits", "--allowedTools", "Bash(blood check),Bash(blood check *),Bash(blood test),Bash(blood test *)", "-p", "x"]
+    assert streaming(.Codex, agent_command(.Codex, .Edit, "", "x", "")).args == ["exec", "--json", "--color", "never", "--sandbox", "workspace-write", "--", "x"]
+    assert streaming(.Antigravity, agent_command(.Antigravity, .Edit, "", "x", "")).args == agent_command(.Antigravity, .Edit, "", "x", "").args
+}
+
+test "baris dikabarkan selagi program masih berjalan" {
+    provide { std.sys.Host } {
+        let lines = std.sync.Mutex.new<Vec<str>>([])
+        // Programnya baru berhenti setelah baris kedua terdengar.
+        let ended = try {
+            run_agent_live(sh("echo satu; printf du; sleep 0.3; echo a; sleep 20"), 10_000_000_000, { => lines.with { l => l.len() == 2 } }, { line => lines.with { mut l => l.push(line.clone()) } })?.end == .Cancelled
+        } catch { std.sys.IoError { .. } => false }
+        let got = std.sync.Mutex.into_inner(move lines)
+        assert ended
+        assert got == ["satu", "dua"]
+    }
+}

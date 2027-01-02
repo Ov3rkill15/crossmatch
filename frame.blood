@@ -7,6 +7,7 @@ pub extern service Frame {
     fn minimize() -> i32 = "crossmatch_frame_minimize"
     fn maximize() -> i32 = "crossmatch_frame_maximize"
     fn maximized() -> i32 = "crossmatch_frame_maximized"
+    fn active() -> i32 = "crossmatch_frame_active"
     fn drag(direction: u32) -> i32 = "crossmatch_frame_drag"
 }
 

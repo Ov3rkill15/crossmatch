@@ -7,7 +7,7 @@ priv const REMEMBERED: u64 = 8
 /// Folder data Crossmatch di `home`.
 pub fn data_dir(home: str) -> str { std.path.join(home, ".local/share/crossmatch") }
 
-priv const POWERSHELL: str = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
+pub const POWERSHELL: str = "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"
 
 /// Dialog folder Windows. Jendela kosong yang selalu di depan menjadi pemiliknya, supaya dialognya
 /// tidak terbuka di belakang. Judulnya dibaca dari argumen, bukan disisipkan ke skrip.
