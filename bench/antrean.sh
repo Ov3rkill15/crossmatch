@@ -22,7 +22,7 @@ pss() {
 }
 
 echo "menyiapkan cache dependensi..." >&2
-mkdir "$work/src"; cp "$root"/*.blood "$root/package.lock" "$work/src/"; cp -r "$work/src" "$work/warm"
+mkdir "$work/src"; cp -r "$root/src" "$root/native" "$root/package.blood" "$root/package.lock" "$work/src/"; cp -r "$work/src" "$work/warm"
 (cd "$work/warm" && BLOOD_CACHE_DIR="$work/cache0" blood build >/dev/null)
 
 round() { # $1 = label, $2 = PATH untuk agent
@@ -30,7 +30,7 @@ round() { # $1 = label, $2 = PATH untuk agent
   cp -a "$work/cache0" "$work/r/cache"
   for i in 1 2 3; do
     mkdir "$work/r/$i"; cp "$work"/src/* "$work/r/$i/"
-    sed -i "s/\"pakai:/\"pakai ($i):/; s/git: /git $i: /" "$work/r/$i/main.blood"
+    sed -i "s/\"pakai:/\"pakai ($i):/; s/git: /git $i: /" "$work/r/$i/src/main.blood"
   done
   cat > "$work/go.sh" <<'G'
 for i in 1 2 3; do

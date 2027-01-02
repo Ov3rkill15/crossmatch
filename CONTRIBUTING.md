@@ -37,19 +37,28 @@ Comments and test names are in Indonesian. Text for the user is written in both 
 
 ## Modules
 
-| File | Job |
+The code is in `src/`, grouped by job. Blood looks through every folder of the package, and all files share the namespace `crossmatch`, so a module can move to another folder without changing its code.
+
+| Path | Job |
 |---|---|
-| `main.blood` | Commands |
-| `adapter.blood`, `crew.blood` | Running the three CLIs; reading models and usage |
-| `worktree.blood`, `merge.blood`, `diff.blood` | Git worktrees, approved merges, diffs |
-| `queue.blood` | The compiler queue |
-| `store.blood`, `team.blood` | Task history in SQLite; running several agents |
-| `chat.blood`, `desk.blood` | Shared chats; the worker behind the window |
-| `fit.blood`, `atlas.blood` | Fit between chats; the code map |
-| `window.blood`, `view.blood`, `look.blood`, `atlas_view.blood`, `emoji.blood`, `draft.blood` | The window |
-| `screen.blood` | The terminal view |
-| `lang.blood` | English and Indonesian text |
-| `project.blood`, `adopt.blood` | Opening projects; moving data from the old name |
+| `src/main.blood` | Commands |
+| `src/agent/` | The three CLIs |
+| `adapter`, `stream`, `crew` | Running them; reading their live output; models and usage |
+| `team`, `queue` | Running several at once; the compiler queue |
+| `persona`, `trust` | Roles per agent; holding back commands that a project brings |
+| `src/git/` | `worktree`, `merge`, `diff`: worktrees, approved merges, diffs |
+| `src/chat/` | Chats |
+| `chat`, `store` | Shared chats and memory; task history in SQLite |
+| `desk` | The worker behind the window |
+| `share`, `notify` | Sending a page to the agents; desktop notifications |
+| `src/project/` | The opened project |
+| `project`, `adopt` | Opening projects; moving data from the old name |
+| `setup`, `fit` | Preparing working folders; fit between chats |
+| `atlas`, `preview` | The code map; the web preview |
+| `src/window/` | What you see |
+| `window`, `view`, `look` | State and actions; layout; colors and shared parts |
+| `atlas_view`, `draft`, `emoji`, `frame` | The map; the message box; emoji; the window frame |
+| `screen`, `lang` | The terminal view; English and Indonesian text |
 | `native/` | Small C parts: window frame and emoji drawing |
 
 ## Good places to start
