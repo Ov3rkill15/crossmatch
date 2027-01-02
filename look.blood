@@ -80,7 +80,7 @@ pub fn quiet(mut v: ui.View<Act>, f: Faces, key: str, label: str, move act: Act)
 /// demi sedikit; animasi penuh memakai beberapa inti CPU terus-menerus tanpa driver Vulkan.
 pub fn avatar(mut v: ui.View<Act>, f: Faces, key: str, who: str, busy: bool, step: u64) {
     let color = agent_color(who)
-    let letter = match who { "claude" => "C", "codex" => "X", "agy" => "A", _ => "K" }
+    let letter = match who { "claude" => "C", "codex" => "X", "agy" => "A", _ => t("K", "Y") }
     let disc = v.style(ui.Style { bg: .Some(color), radius: 13.0 })
     v.stack(key, ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center }) { mut v =>
         if busy {

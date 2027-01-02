@@ -270,7 +270,8 @@ priv fn draw_talk(s: Pane, mut v: ui.View<Act>) {
         v.row("crew", ui.Box { style: crew, gap: 8.0 }) { mut v => for a in AGENTS { draw_member(s, agent_name(a), mut v) } }
         v.rect("line", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
         match s.board.detail {
-            .None => draw_welcome(s, mut v),
+            // Isi berkas perintah memakai tempat sambutannya.
+            .None => if s.peeking && undecided(s.board.trust, s.board.carried) { v.col("room", ui.Box { h: .Fill }) { mut _v => {} } } else { draw_welcome(s, mut v) },
             .Some(d) => if s.merged {
                 let pad = v.style(ui.Style { pad: ui.Insets.xy(20.0, 16.0) })
                 // Kunci baru untuk tiap pesan, jadi pesan terbaru selalu tampil dari awalnya.
@@ -863,7 +864,10 @@ priv fn kit_text(k: Kit) -> str {
 priv fn draw_carried(s: Pane, mut v: ui.View<Act>) {
     let f = s.faces
     let code = v.style(ui.Style { bg: .Some(WELL), radius: 8.0, pad: ui.Insets.xy(10.0, 8.0) })
-    v.scroll("files", ui.Box { h: .Fixed { pt: 220.0 }, gap: 8.0 }) { mut v =>
+    // Setinggi isinya, paling tinggi 220.
+    let lines: u64 = 0
+    for c in s.board.carried.files { lines += 3 + c.text.len() / 60 + c.text.lines().len() }
+    v.scroll("files", ui.Box { h: .Fixed { pt: std.num.min(220.0, lines.to_f32() * 18.0 + 8.0) }, gap: 8.0 }) { mut v =>
         for i in 0..s.board.carried.files.len() {
             v.col_ix(i, ui.Box { style: code, gap: 4.0 }) { mut v =>
                 say(f, mut v, "path", s.board.carried.files[i].path, 13.0, f.semi, INK)
