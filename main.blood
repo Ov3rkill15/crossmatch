@@ -24,7 +24,18 @@ priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, st
     if args.len() == 4 && args[0] == "ask" {
         let .Some(agent) = parse_agent(args[1]) else { return usage() }
         let .Some(limit) = parse_limit(args[2]) else { return usage() }
-        for result in run_all([agent_command(agent, .Read, "", args[3], "")], limit)? {
+        // Di luar Git, hanya folder ini sendiri yang dibaca, seperti saat CLI-nya dipanggil langsung.
+        let root = try { Option.Some(git(".", ["rev-parse", "--show-toplevel"])?.trim().clone()) } catch {
+            GitError { .. } => Option<str>.None
+            _ => ?
+        }
+        let cmd = agent_command(agent, .Read, "", args[3], "")
+        if root is .Some(repo) {
+            let found = carried_in(repo, repo, "HEAD")?
+            let trust = load_setting(data_dir(std.sys.Env.var("HOME") ?? ""), TRUST, repo)
+            cmd = held_back(agent, agent_command(agent, .Read, "", "${args[3]}${in_lang(held_rule(agent, found, trust, repo), english_here())}", ""), found, trust)?
+        }
+        for result in run_all([cmd], limit)? {
             return report(agent_name(agent), result)?
         }
         return 1
@@ -85,6 +96,9 @@ priv fn command(args: Vec<str>) -> u8 needs { std.sys.Stdio, std.sys.Process, st
 priv fn run_jobs(repo: str, jobs: Vec<Job>, limit: u64) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Signals, std.sys.Random, std.sys.Env, std.tasks.Tasks } fails { std.sys.IoError, GitError, sql.Error } {
     let queue = agent_queue()?
     if queue.bypassed { warn_user(t("peringatan: ${queue_bypassed()}", "warning: ${queue_bypassed()}")) }
+    let trust = load_setting(data_dir(std.sys.Env.var("HOME") ?? ""), TRUST, repo)
+    // Ditolak sebelum ada folder kerja yang dibuat.
+    for j in jobs { let _ = held_back(j.agent, agent_command(j.agent, .Edit, "", "", ""), carried_in(repo, repo, "HEAD")?, trust)? }
     let trees = create_worktrees(repo, jobs)?
     provide { sql.sqlite.Open(store_path(repo), sql.sqlite.OpenOptions {}) } {
         prepare_store()?
@@ -93,7 +107,8 @@ priv fn run_jobs(repo: str, jobs: Vec<Job>, limit: u64) -> u8 needs { std.sys.St
         let cmds: Vec<std.sys.Command> = []
         for i in 0..jobs.len() {
             ids.push(record_start(jobs[i], started, process_mark(std.sys.Process.pid()))?)
-            let cmd = agent_command(jobs[i].agent, .Edit, "", jobs[i].prompt, trees[i].path)
+            let found = carried_in(repo, trees[i].path, snapshot(trees[i])?)?
+            let cmd = held_back(jobs[i].agent, agent_command(jobs[i].agent, .Edit, "", "${jobs[i].prompt}${in_lang(held_rule(jobs[i].agent, found, trust, trees[i].path), english_here())}", trees[i].path), found, trust)?
             cmd.env = queue.env.clone()
             cmds.push(cmd)
         }

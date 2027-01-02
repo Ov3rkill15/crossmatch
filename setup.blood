@@ -1,0 +1,129 @@
+/// Menyiapkan folder kerja tiap chat: menyalin `.env` dan memasang dependensi, karena git worktree
+/// hanya berisi berkas yang tercatat di git. Baru berjalan setelah pengguna memilihnya.
+namespace crossmatch
+
+/// Yang bisa disiapkan di satu proyek.
+@derive(Eq)
+pub struct Kit {
+    /// Berkas `.env` yang diabaikan git, relatif terhadap proyeknya.
+    env: Vec<str>,
+    /// Saran perintah pemasangan, atau kosong.
+    suggested: str,
+}
+
+/// Pilihan pengguna untuk satu proyek.
+@derive(Eq)
+pub struct Ready {
+    /// Pengguna sudah memilih.
+    chosen: bool,
+    env: bool,
+    command: str,
+}
+
+/// Persiapan satu folder kerja.
+pub struct Prep {
+    repo: str,
+    folder: str,
+    env: Vec<str>,
+    command: str,
+    /// Berkas berisi perintah yang sudah berhasil di folder ini.
+    done: str,
+}
+
+pub fn no_kit() -> Kit { Kit { env: [], suggested: "" } }
+
+/// Setelannya ada di folder data, bukan di repo, supaya repo yang diunduh tidak bisa menitipkan
+/// perintah.
+pub const READY: str = "persiapan"
+
+pub fn ready_value(env: bool, command: str) -> str { if env { "salin $command" } else { "tanpa $command" } }
+
+pub fn parse_ready(value: str) -> Ready {
+    for mode in ["salin", "tanpa"] {
+        if value == mode || value.starts_with("$mode ") { return Ready { chosen: true, env: mode == "salin", command: value[mode.len()..value.len()].trim().clone() } }
+    }
+    Ready { chosen: false, env: false, command: "" }
+}
+
+/// Berkas kunci, perintah yang memasang persis isinya, dan folder hasilnya.
+priv const INSTALLS: [(str, str, str); 8] = [
+    ("package-lock.json", "npm ci", "node_modules"),
+    ("pnpm-lock.yaml", "pnpm install --frozen-lockfile", "node_modules"),
+    ("yarn.lock", "yarn install --frozen-lockfile", "node_modules"),
+    ("bun.lock", "bun install --frozen-lockfile", "node_modules"),
+    ("bun.lockb", "bun install --frozen-lockfile", "node_modules"),
+    ("uv.lock", "uv sync --frozen", ".venv"),
+    ("poetry.lock", "POETRY_VIRTUALENVS_IN_PROJECT=1 poetry install", ".venv"),
+    ("requirements.txt", "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt", ".venv"),
+]
+
+/// Yang bisa disiapkan untuk `repo`. Tidak menjalankan apa pun dari proyeknya.
+pub fn find_kit(repo: str) -> Kit needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
+    let out = no_kit()
+    for path in git(repo, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"])?.split("\u{0}") {
+        let parts = path.split("/")
+        let name = parts[parts.len() - 1].clone()
+        if (name == ".env" || name.starts_with(".env.")) && !parts.contains("node_modules") && out.env.len() < 20 { out.env.push(path.clone()) }
+    }
+    for i in INSTALLS {
+        // Tanpa diabaikan git, hasil pemasangannya akan ikut tampil sebagai perubahan chat.
+        if (std.sys.Fs.exists(std.path.join(repo, i.0)) ?? false) && ignored(repo, "${i.2}/x")? {
+            out.suggested = i.1.clone()
+            break
+        }
+    }
+    out
+}
+
+/// Apakah git di `dir` mengabaikan `path`.
+priv fn ignored(dir: str, path: str) -> bool needs { std.sys.Process } fails { std.sys.IoError } {
+    let run = std.sys.Process.run_status(std.sys.argv_command(["git", "-C", dir.clone(), "check-ignore", "--quiet", "--", path.clone()]))?
+    run.status == (std.sys.Exit.Code { code: 0 })
+}
+
+/// Batas waktu pemasangan.
+priv const INSTALL_LIMIT_NS: u64 = 10 * 60 * 1_000_000_000
+
+/// Menyiapkan folder kerja dan mengembalikan masalahnya, atau kosong. Yang sudah pernah berhasil
+/// tidak diulang. `env` adalah lingkungan untuk perintahnya.
+pub fn prepare(p: Prep, env: Option<Vec<str>>, cancelled: || -> bool, heard: |str| -> ()) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    try {
+        for e in p.env { copy_env(p, e)? }
+        if p.command.is_empty() || (std.sys.Fs.read_text(p.done) ?? "") == p.command { return "" }
+        heard("${t("Menyiapkan folder kerja:", "Setting up the working folder:")} ${p.command}")
+        let cmd = std.sys.argv_command(["sh", "-c", p.command.clone()])
+        cmd.cwd = p.folder.clone()
+        cmd.env = env.clone()
+        let run = run_agent(cmd, INSTALL_LIMIT_NS, { => cancelled() })?
+        match run.end {
+            .Exited { exit: .Code { code: 0 } } => {
+                std.sys.Fs.make_dir_all(std.path.parent(p.done) ?? p.folder)?
+                std.sys.write_text(p.done, p.command)?
+                ""
+            }
+            .Cancelled => "",
+            .TimedOut => t("Penyiapan folder kerja dihentikan setelah 10 menit: ${p.command}", "Setting up the working folder was stopped after 10 minutes: ${p.command}"),
+            .Exited { .. } => "${t("Penyiapan folder kerja gagal, dan agent tetap bekerja tanpa itu:", "Setting up the working folder failed, and the agent works without it:")} ${p.command}\n${clip_middle(printable("${run.stdout}\n${run.stderr}").trim(), 600)}",
+        }
+    } catch {
+        std.sys.IoError { path, .. } => t("Folder kerja tidak bisa disiapkan: $path", "The working folder could not be set up: $path"),
+    }
+}
+
+/// Menyalin satu `.env`. Dilewati jika sudah ada, jika git di folder kerja tidak mengabaikannya
+/// (supaya isinya tidak pernah ikut di-commit), atau jika foldernya mengarah ke luar.
+priv fn copy_env(p: Prep, path: str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let from = std.path.join(p.repo, path)
+    let to = std.path.join(p.folder, path)
+    let parent = std.path.parent(to) ?? p.folder
+    if std.sys.Fs.exists(to)? || !std.sys.Fs.exists(from)? || !std.sys.Fs.exists(parent)? { return }
+    let inside = std.sys.Fs.resolve(parent)?
+    let home = std.sys.Fs.resolve(p.folder)?
+    if (inside != home && !inside.starts_with("$home/")) || !ignored(p.folder, path)? { return }
+    // `cp` mempertahankan izin berkasnya, dan `--no-clobber` tidak menulis lewat tautan yang ada.
+    let run = std.sys.Process.run_status(std.sys.argv_command(["cp", "--preserve=mode", "--no-clobber", "--", from.clone(), to]))?
+    if run.status != (std.sys.Exit.Code { code: 0 }) { fail std.sys.io(.Denied, from) }
+}
+
+/// Berkas penanda persiapan chat `task`.
+pub fn ready_mark(repo: str, task: str) -> str { std.path.join(repo, ".crossmatch/siap/$task") }

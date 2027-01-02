@@ -33,6 +33,11 @@ pub enum Act {
     /// Mengubah perintah pemeriksaan yang belum disimpan.
     CheckText { text: str },
     SaveCheck,
+    /// Menampilkan atau menyembunyikan isi berkas perintah bawaan proyek.
+    Peek,
+    /// Mengubah perintah persiapan yang belum disimpan.
+    ReadyText { text: str },
+    SaveReady { env: bool, command: str },
     /// Mengubah halaman pratinjau yang belum disimpan.
     PageText { text: str },
     SavePage,
@@ -97,6 +102,9 @@ pub struct Pane {
     editing: Option<Editing>,
     /// Perintah pemeriksaan yang sedang diubah.
     checking: Option<str>,
+    peeking: bool,
+    /// Perintah persiapan yang sedang diubah.
+    readying: Option<str>,
     casting: Option<Casting>,
     /// Halaman pratinjau yang sedang diubah, dan potret terakhirnya.
     paging: Option<str>,
@@ -124,7 +132,7 @@ pub struct Pane {
 
 /// Jendela kosong untuk `repo`.
 pub fn new_pane(repo: str) -> Pane {
-    Pane { draft: new_draft(), hushed: false, query: .None, tab: .Changes, picking: .None, merged: true, editing: .None, checking: .None, casting: .None, paging: .None, picture: .None, attached: .None, sharing: false, share_problem: "", older: false, map: MapView {}, board: empty_board(repo), framed: false, maximized: false, faces: Faces {}, art: Map.new(), now: 0, zone: 0, step: 0 }
+    Pane { draft: new_draft(), hushed: false, query: .None, tab: .Changes, picking: .None, merged: true, editing: .None, checking: .None, peeking: false, readying: .None, casting: .None, paging: .None, picture: .None, attached: .None, sharing: false, share_problem: "", older: false, map: MapView {}, board: empty_board(repo), framed: false, maximized: false, faces: Faces {}, art: Map.new(), now: 0, zone: 0, step: 0 }
 }
 
 /// Menu di atas kotak pesan.
@@ -214,7 +222,7 @@ pub fn choices(s: Pane) -> Vec<Choice> {
     ]
     all.push(Choice { label: t("Browser: bagikan halaman", "Browser: share a page"), act: .Panel { tab: .Browser } })
     if !s.board.plain { all.push(Choice { label: t("Pratinjau halaman web", "Preview the web page"), act: .Panel { tab: .Preview } }) }
-    if !s.board.plain { all.push(Choice { label: t("Atur pemeriksaan kecocokan", "Set up the fit check"), act: .Panel { tab: .Fits } }) }
+    if !s.board.plain { all.push(Choice { label: t("Atur pemeriksaan kecocokan dan folder kerja", "Set up the fit check and working folders"), act: .Panel { tab: .Fits } }) }
     for a in AGENTS { all.push(Choice { label: t("Persona ${agent_label(agent_name(a))}", "${agent_label(agent_name(a))} persona"), act: .EditPersona { agent: a } }) }
     if s.board.detail is .Some(d) {
         all.push(Choice { label: t("Hentikan agent di chat ini", "Stop the agents in this chat"), act: .Send { request: .Stop { chat: .Some(d.task.clone()) } } })
@@ -268,7 +276,7 @@ pub fn react(mut s: Pane, move act: Act) -> Vec<Todo> {
                 uncast(mut s)
                 return [.Focus]
             }
-            if s.editing is .Some(_) { s.editing = .None } else if s.checking is .Some(_) { s.checking = .None } else if s.paging is .Some(_) { s.paging = .None } else if menu_of(s) != .Closed { s.hushed = true }
+            if s.editing is .Some(_) { s.editing = .None } else if s.checking is .Some(_) { s.checking = .None } else if s.readying is .Some(_) { s.readying = .None } else if s.paging is .Some(_) { s.paging = .None } else if menu_of(s) != .Closed { s.hushed = true }
             []
         }
         .Palette => {
@@ -327,6 +335,18 @@ pub fn react(mut s: Pane, move act: Act) -> Vec<Todo> {
             let .Some(command) = s.checking.clone() else { return [] }
             s.checking = .None
             [.Ask { request: .SetCheck { command } }]
+        }
+        .Peek => {
+            s.peeking = !s.peeking
+            []
+        }
+        .ReadyText { text } => {
+            s.readying = .Some(text)
+            []
+        }
+        .SaveReady { env, command } => {
+            s.readying = .None
+            [.Ask { request: .Prepares { env, command } }]
         }
         .PageText { text } => {
             s.paging = .Some(text)
@@ -546,6 +566,8 @@ priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: s
             if b.repo != pane.board.repo {
                 pane.editing = .None
                 pane.checking = .None
+                pane.peeking = false
+                pane.readying = .None
                 pane.paging = .None
             }
             pane.board = b

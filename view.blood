@@ -294,6 +294,7 @@ priv fn draw_talk(s: Pane, mut v: ui.View<Act>) {
                 }
             },
         }
+        if !s.board.plain { draw_asks(s, mut v) }
         if !s.board.notice.is_empty() {
             let note = v.style(ui.Style { bg: .Some(SOLID), border_w: 1.0, border: .Some(LINE), radius: 9.0, pad: ui.Insets.xy(12.0, 8.0), fade_enter: true })
             let wrap = v.style(ui.Style { pad: ui.Insets { left: 14.0, right: 14.0, bottom: 8.0 } })
@@ -807,6 +808,114 @@ priv fn draw_actions(s: Pane, d: Detail, files: u64, mut v: ui.View<Act>) {
 }
 
 /// Perintah yang memeriksa gabungan semua chat, dan hasil terakhirnya.
+/// Pertanyaan saat proyeknya pertama dibuka: perintah bawaan proyek, lalu persiapan folder kerja.
+priv fn draw_asks(s: Pane, mut v: ui.View<Act>) {
+    let f = s.faces
+    let b = s.board
+    let risky = undecided(b.trust, b.carried)
+    if !risky && (b.ready.chosen || (b.kit.env.is_empty() && b.kit.suggested.is_empty())) { return }
+    let box = v.style(ui.Style { bg: .Some(SOLID), border_w: 1.0, border: .Some(if risky { GOLD } else { LINE }), radius: 11.0, pad: ui.Insets.all(12.0), fade_enter: true })
+    let wrap = v.style(ui.Style { pad: ui.Insets { left: 14.0, right: 14.0, bottom: 8.0 } })
+    v.col("asks", ui.Box { style: wrap }) { mut v =>
+        v.col("box", ui.Box { style: box, gap: 8.0 }) { mut v =>
+            if risky {
+                say(f, mut v, "title", t("Proyek ini membawa perintah sendiri", "This project brings its own commands"), 14.0, f.semi, INK)
+                say_wrapped(f, mut v, "text", carried_text(b.carried), 13.0, f.regular, SOFT)
+                if s.peeking { draw_carried(s, mut v) }
+                v.row("bar", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    button(mut v, f, "keep", t("Tetap tanpa itu", "Keep them off"), true, .Send { request: .Trust { mark: b.carried.mark.clone(), allow: false } })
+                    quiet(mut v, f, "peek", if s.peeking { t("Sembunyikan isinya", "Hide the contents") } else { t("Lihat isinya", "Show the contents") }, .Peek)
+                    // Izinnya baru bisa diberikan setelah isinya ditampilkan.
+                    if s.peeking { quiet(mut v, f, "allow", t("Izinkan perintah ini", "Allow these commands"), .Send { request: .Trust { mark: b.carried.mark.clone(), allow: true } }) }
+                }
+            } else {
+                say(f, mut v, "title", t("Siapkan folder kerja tiap chat?", "Set up each chat's working folder?"), 14.0, f.semi, INK)
+                say_wrapped(f, mut v, "text", kit_text(b.kit), 13.0, f.regular, SOFT)
+                v.row("bar", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                    button(mut v, f, "yes", t("Siapkan otomatis", "Set up automatically"), true, .SaveReady { env: !b.kit.env.is_empty(), command: b.kit.suggested.clone() })
+                    quiet(mut v, f, "edit", t("Atur dulu", "Adjust first"), .Panel { tab: .Fits })
+                    quiet(mut v, f, "no", t("Tidak usah", "No thanks"), .SaveReady { env: false, command: "" })
+                }
+            }
+        }
+    }
+}
+
+/// Siapa yang akan menjalankan perintah bawaan proyek, dan apa yang terjadi tanpa izin.
+priv fn carried_text(c: Carried) -> str {
+    let out = if c.claude { t("Claude Code bisa menjalankan hook, server, atau skill dari berkas proyek ini tanpa bertanya. Selama belum kamu izinkan, Claude Code bekerja tanpa itu.", "Claude Code can run hooks, servers, or skills from this project's files without asking. Until you allow them, Claude Code works without them.") } else { "" }
+    if c.agy { out = "$out ${t("Antigravity belum bisa mengabaikannya, jadi gilirannya ditolak sampai kamu izinkan.", "Antigravity cannot ignore them yet, so its turns are refused until you allow them.")}".trim().clone() }
+    let names = [ x.path.clone() for x in c.files ]
+    let rest = names.len()
+    names.truncate(4)
+    let more = if rest > 4 { t(" dan ${rest - 4} lainnya", " and ${rest - 4} more") } else { "" }
+    "$out ${t("Berkasnya:", "Files:")} ${std.text.join(names, ", ")}$more."
+}
+
+priv fn kit_text(k: Kit) -> str {
+    let out = t("Setiap chat bekerja di salinan proyek yang belum berisi .env dan dependensinya.", "Each chat works in a copy of the project without its .env and dependencies.")
+    if !k.env.is_empty() { out = "$out ${t("Crossmatch bisa menyalin", "Crossmatch can copy")} ${std.text.join(k.env, ", ")}${t("; isinya jadi bisa dibaca agent.", "; agents can then read it.")}" }
+    if !k.suggested.is_empty() { out = "$out ${t("Crossmatch bisa menjalankan", "Crossmatch can run")} ${k.suggested}${t(", yang ikut menjalankan skrip pemasangan dari paketnya.", ", which also runs the packages' install scripts.")}" }
+    out
+}
+
+/// Isi berkas perintah bawaan proyek.
+priv fn draw_carried(s: Pane, mut v: ui.View<Act>) {
+    let f = s.faces
+    let code = v.style(ui.Style { bg: .Some(WELL), radius: 8.0, pad: ui.Insets.xy(10.0, 8.0) })
+    v.scroll("files", ui.Box { h: .Fixed { pt: 220.0 }, gap: 8.0 }) { mut v =>
+        for i in 0..s.board.carried.files.len() {
+            v.col_ix(i, ui.Box { style: code, gap: 4.0 }) { mut v =>
+                say(f, mut v, "path", s.board.carried.files[i].path, 13.0, f.semi, INK)
+                say_wrapped(f, mut v, "text", s.board.carried.files[i].text, 12.5, f.mono, SOFT)
+            }
+        }
+    }
+}
+
+/// Persiapan folder kerja dan izin perintah bawaan, untuk diubah kapan saja.
+priv fn draw_setup(s: Pane, mut v: ui.View<Act>) {
+    let f = s.faces
+    let b = s.board
+    let box = v.style(ui.Style { bg: .Some(WELL), border_w: 1.0, border: .Some(LINE), radius: 11.0, pad: ui.Insets.all(12.0) })
+    let edge = v.style(ui.Style { border_w: 1.0, border: .Some(if s.readying is .Some(_) { SOFT } else { LINE }), radius: 8.0, pad: ui.Insets.xy(6.0, 2.0) })
+    let text = s.readying.clone() ?? b.ready.command.clone()
+    let field = v.style(ui.Style { font: ui.Font.sized(13.0, f.mono), color: .Some(if text.is_empty() { FAINT } else { INK }), caret_ink: .Some(INK), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()) })
+    v.col("ready", ui.Box { style: box, gap: 8.0 }) { mut v =>
+        say(f, mut v, "title", t("Persiapan folder kerja", "Working folder setup"), 14.0, f.semi, INK)
+        say_wrapped(f, mut v, "lead", t("Dijalankan sekali di folder kerja tiap chat, sebelum agent mulai. Perintahnya berjalan tanpa sandbox.", "Runs once in each chat's working folder, before the agents start. The command runs without a sandbox."), 12.5, f.regular, FAINT)
+        v.row("edge", ui.Box { style: edge }) { mut v =>
+            v.field("field", tr(f, "Contoh: npm ci", "Example: npm ci"), text, ui.FieldSpec { style: field, font: .Some(ui.Font.sized(13.0, f.mono)) }) { move x => .ReadyText { text: x } }
+            v.on_key(ui.KeyIn.Enter, ui.Mods {}, .SaveReady { env: b.ready.env, command: text.clone() })
+        }
+        if !b.kit.suggested.is_empty() && text.is_empty() {
+            v.row("suggest", ui.Box {}) { mut v => button(mut v, f, "use", t("Isi dengan ${b.kit.suggested}", "Use ${b.kit.suggested}"), false, .ReadyText { text: b.kit.suggested.clone() }) }
+        }
+        if text.trim() != b.ready.command {
+            v.row("bar", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                button(mut v, f, "save", t("Simpan", "Save"), true, .SaveReady { env: b.ready.env, command: text.clone() })
+                quiet(mut v, f, "cancel", t("Batal", "Cancel"), .Escape)
+            }
+        }
+        if !b.kit.env.is_empty() {
+            say_wrapped(f, mut v, "env", "${if b.ready.env { t("Disalin ke tiap chat dan bisa dibaca agent:", "Copied to each chat and readable by agents:") } else { t("Tidak disalin:", "Not copied:") }} ${std.text.join(b.kit.env, ", ")}", 13.0, f.regular, SOFT)
+            v.row("copy", ui.Box {}) { mut v => button(mut v, f, "toggle", if b.ready.env { t("Jangan salin", "Stop copying") } else { t("Salin juga", "Copy these too") }, false, .SaveReady { env: !b.ready.env, command: b.ready.command.clone() }) }
+        }
+    }
+    if !b.carried.files.is_empty() {
+        let on = b.trust == trust_value(b.carried.mark, true)
+        v.col("trust", ui.Box { style: box, gap: 8.0 }) { mut v =>
+            say(f, mut v, "title", t("Perintah bawaan proyek", "The project's own commands"), 14.0, f.semi, INK)
+            say_wrapped(f, mut v, "text", if on { t("Diizinkan. Kalau isinya berubah, kamu akan ditanya lagi.", "Allowed. If they change, you will be asked again.") } else { t("Tidak dipakai.", "Off.") }, 13.0, f.regular, SOFT)
+            if s.peeking && !undecided(b.trust, b.carried) { draw_carried(s, mut v) }
+            v.row("bar", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                quiet(mut v, f, "peek", if s.peeking { t("Sembunyikan isinya", "Hide the contents") } else { t("Lihat isinya", "Show the contents") }, .Peek)
+                if on { quiet(mut v, f, "off", t("Cabut izin", "Turn off"), .Send { request: .Trust { mark: b.carried.mark.clone(), allow: false } }) } else if s.peeking { quiet(mut v, f, "allow", t("Izinkan perintah ini", "Allow these commands"), .Send { request: .Trust { mark: b.carried.mark.clone(), allow: true } }) }
+            }
+        }
+    }
+}
+
 priv fn draw_fits(s: Pane, mut v: ui.View<Act>) {
     let f = s.faces
     let pad = v.style(ui.Style { pad: ui.Insets.all(12.0) })
@@ -833,6 +942,7 @@ priv fn draw_fits(s: Pane, mut v: ui.View<Act>) {
                 }
             }
         }
+        if !s.board.plain { draw_setup(s, mut v) }
         v.col("result", ui.Box { style: box, gap: 6.0 }) { mut v =>
             say(f, mut v, "title", t("Hasil terakhir", "Last result"), 14.0, f.semi, INK)
             let bad = match s.board.fit { .Some(x) => !x.problem.is_empty() || !x.clashes.is_empty(), .None => false }

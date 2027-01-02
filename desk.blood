@@ -59,6 +59,10 @@ pub enum Request {
     SetPersona { repo: str, agent: Agent, text: str },
     /// Mengganti bahasa tampilan.
     UseEnglish { on: bool },
+    /// Mengizinkan atau menolak perintah bawaan proyek yang isinya bertanda `mark`.
+    Trust { mark: str, allow: bool },
+    /// Menyimpan cara menyiapkan folder kerja.
+    Prepares { env: bool, command: str },
 }
 
 /// Satu proyek di daftar.
@@ -132,6 +136,12 @@ pub struct Board {
     suggested: str,
     page: str,
     personas: Vec<Persona>,
+    /// Perintah bawaan proyek dan keputusan pengguna tentangnya.
+    carried: Carried,
+    trust: str,
+    /// Yang bisa disiapkan di folder kerja, dan pilihan pengguna.
+    kit: Kit,
+    ready: Ready,
     atlas: Option<Atlas>,
     branch: str,
     chats: Vec<Chat>,
@@ -145,7 +155,7 @@ pub struct Board {
 
 /// `Board` kosong untuk `repo`.
 pub fn empty_board(repo: str) -> Board {
-    Board { rev: 0, places: [], repo: repo.clone(), plain: false, crews: [], fit: .None, check: "", suggested: "", page: "", personas: [], atlas: .None, branch: "", chats: [], pending: [], doing: [], detail: .None, notes: [], notice: "" }
+    Board { rev: 0, places: [], repo: repo.clone(), plain: false, crews: [], fit: .None, check: "", suggested: "", page: "", personas: [], carried: nothing_carried(), trust: "", kit: no_kit(), ready: parse_ready(""), atlas: .None, branch: "", chats: [], pending: [], doing: [], detail: .None, notes: [], notice: "" }
 }
 
 /// Giliran `id` di proyek ke-`room`; tiap proyek punya nomor giliran sendiri.
@@ -153,7 +163,7 @@ pub fn empty_board(repo: str) -> Board {
 struct Ticket { room: u64, id: i64 }
 
 /// Agent yang akan dijalankan pekerja.
-struct Work { ticket: Ticket, agent: Agent, cmd: std.sys.Command, limit_ns: u64 }
+struct Work { ticket: Ticket, agent: Agent, cmd: std.sys.Command, limit_ns: u64, prep: Option<Prep> = .None }
 
 /// Kabar untuk juru tulis.
 enum Event {
@@ -241,7 +251,7 @@ pub fn ask(desk: Desk, move request: Request) {
 }
 
 /// Menjalankan agent satu per satu sampai `works` ditutup.
-pub fn work(desk: Desk) needs { std.sys.Process, std.sys.Clock } {
+pub fn work(desk: Desk) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     loop {
         let job = desk.works.recv() catch { std.sync.ChannelClosed {} => return }
         let ticket = job.ticket
@@ -250,6 +260,10 @@ pub fn work(desk: Desk) needs { std.sys.Process, std.sys.Clock } {
             continue
         }
         let _ = desk.inbox.try_send(.Began { ticket })
+        if job.prep is .Some(p) {
+            let problem = prepare(p, job.cmd.env, { => is_stopped(desk, ticket) }, { text => let _ = desk.inbox.try_send(.Heard { ticket, text: text.clone() }) })
+            if !problem.is_empty() { let _ = desk.inbox.try_send(.Trouble { text: problem }) }
+        }
         let (status, output) = try {
             let run = run_agent_live(job.cmd, job.limit_ns, { => is_stopped(desk, ticket) }, { line =>
                 for h in hear(job.agent, line, job.cmd.cwd) {
@@ -339,6 +353,10 @@ struct Room {
     suggested: str,
     page: str,
     personas: Vec<Persona>,
+    carried: Carried,
+    trust: str,
+    kit: Kit,
+    ready_by: Ready,
     atlas: Option<Atlas>,
 }
 
@@ -347,7 +365,7 @@ priv const PAGES: str = "pratinjau"
 
 priv fn new_room(index: u64, repo: str, plain: bool, data: str) -> Room needs { std.sys.Fs } {
     let check = if plain { "" } else { load_check(data, repo) }
-    Room { index, repo: repo.clone(), plain, ready: false, active: Map.new(), waiting: [], busy: [], doing: [], opened: .None, review: .None, notice: "", tasks: [], turns: 0, fit: .None, check, suggested: "", page: load_setting(data, PAGES, repo), personas: load_personas(data, repo), atlas: .None }
+    Room { index, repo: repo.clone(), plain, ready: false, active: Map.new(), waiting: [], busy: [], doing: [], opened: .None, review: .None, notice: "", tasks: [], turns: 0, fit: .None, check, suggested: "", page: load_setting(data, PAGES, repo), personas: load_personas(data, repo), carried: nothing_carried(), trust: load_setting(data, TRUST, repo), kit: no_kit(), ready_by: parse_ready(load_setting(data, READY, repo)), atlas: .None }
 }
 
 /// Folder kerja giliran di chat `task`.
@@ -431,6 +449,28 @@ pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { s
                 save_english(c.data, on) catch { std.sys.IoError { path, .. } => tell(desk, t("Pilihan bahasa tidak tersimpan: $path", "The language choice was not saved: $path")) }
                 publish(desk, c)
             }
+            .Ask { request: .Trust { mark, allow } } => {
+                let at = c.shown
+                survey(desk, mut c.rooms[at])
+                // Hanya isi yang tadi ditampilkan yang bisa diizinkan.
+                if mark.is_empty() || mark != c.rooms[at].carried.mark {
+                    publish(desk, c)
+                    tell(desk, t("Berkasnya baru saja berubah. Lihat isinya lagi sebelum mengizinkan.", "The files just changed. Look at them again before you allow them."))
+                    continue
+                }
+                let repo = c.rooms[at].repo.clone()
+                save_setting(c.data, TRUST, repo, trust_value(mark, allow)) catch { std.sys.IoError { path, .. } => tell(desk, t("Izinnya tidak tersimpan: $path", "The permission was not saved: $path")) }
+                c.rooms[at].trust = load_setting(c.data, TRUST, repo)
+                publish(desk, c)
+            }
+            .Ask { request: .Prepares { env, command } } => {
+                let at = c.shown
+                if c.rooms[at].plain { continue }
+                let repo = c.rooms[at].repo.clone()
+                save_setting(c.data, READY, repo, ready_value(env, command)) catch { std.sys.IoError { path, .. } => tell(desk, t("Persiapannya tidak tersimpan: $path", "The setup was not saved: $path")) }
+                c.rooms[at].ready_by = parse_ready(load_setting(c.data, READY, repo))
+                publish(desk, c)
+            }
             .Ask { request: .CheckUsage } => for a in AGENTS { let _ = desk.errands.try_send(.Check { agent: a }) },
             .Ask { request: .UseModel { agent, model } } => {
                 for i in 0..c.crews.len() { if c.crews[i].agent == agent { c.crews[i].model = model.clone() } }
@@ -452,6 +492,19 @@ pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { s
             }
             .Ask { request } => attend(desk, mut c, c.shown, .Some(.Ask { request })),
         }
+    }
+}
+
+/// Membaca ulang perintah bawaan proyek dan yang bisa disiapkan. Kalau gagal, `dispatch` tetap
+/// memeriksa sendiri sebelum menjalankan agent.
+priv fn survey(desk: Desk, mut c: Room) needs { std.sys.Process, std.sys.Fs } {
+    if c.plain { return }
+    try {
+        c.carried = carried_in(c.repo, c.repo, "HEAD")?
+        c.kit = find_kit(c.repo)?
+    } catch {
+        GitError { message } => tell(desk, legible(message)),
+        std.sys.IoError { path, .. } => tell(desk, t("Gagal membaca atau menjalankan: $path", "Could not read or run: $path")),
     }
 }
 
@@ -521,6 +574,7 @@ priv fn with_room(desk: Desk, mut c: Clerk, at: u64, move event: Option<Event>) 
             c.rooms[at].ready = true
         }
         close_lost()?
+        let merging = match event { .Some(.Ask { request: .Merge { .. } }) => true, .None => true, _ => false }
         if move event is .Some(e) {
             try { handle(desk, mut c.rooms[at], move e, crews)? } catch {
                 GitError { message } => c.rooms[at].notice = legible(message),
@@ -528,6 +582,7 @@ priv fn with_room(desk: Desk, mut c: Clerk, at: u64, move event: Option<Event>) 
                 e => c.rooms[at].notice = t("Riwayat: ${std.text.show(e)}", "History: ${std.text.show(e)}"),
             }
         }
+        if merging && shown { survey(desk, mut c.rooms[at]) }
         dispatch(desk, mut c.rooms[at], queue, crews)?
         c.rooms[at].tasks = if c.rooms[at].plain { [] } else { live_tasks(repo)? }
         c.rooms[at].turns += 1
@@ -561,6 +616,10 @@ priv fn publish(desk: Desk, c: Clerk) {
         b.page = c.rooms[c.shown].page.clone()
         b.personas = c.rooms[c.shown].personas.clone()
         b.doing = c.rooms[c.shown].doing.clone()
+        b.carried = c.rooms[c.shown].carried.clone()
+        b.trust = c.rooms[c.shown].trust.clone()
+        b.kit = c.rooms[c.shown].kit.clone()
+        b.ready = c.rooms[c.shown].ready_by.clone()
         b.atlas = c.rooms[c.shown].atlas.clone()
     }
 }
@@ -631,7 +690,14 @@ priv fn dispatch(desk: Desk, mut c: Room, queue: AgentQueue, crews: Vec<Crew>) n
             let before = if c.plain { "" } else { snapshot(open_worktree(c.repo, w.task)?)? }
             // Halaman yang dibagikan berisi tulisan orang lain, jadi giliran itu tidak boleh mengubah apa pun.
             let access: Access = if c.plain || !w.page.file.is_empty() { .Read } else { .Edit }
-            let cmd = streaming(w.agent, agent_command(w.agent, access, w.model, prompt_for(desk.english.load(.Acquire), w, c.plain, persona_of(c.personas, w.agent), if c.plain { "" } else { notice_for(c.repo, w.task) })?, folder_of(c, w.task)))
+            let folder = folder_of(c, w.task)
+            let english = desk.english.load(.Acquire)
+            // Diperiksa di folder kerjanya sendiri, karena agent bisa saja mengubah berkasnya.
+            let carried = if c.plain { nothing_carried() } else { carried_in(c.repo, folder, before)? }
+            let prompt = prompt_for(english, w, c.plain, persona_of(c.personas, w.agent), if c.plain { "" } else { notice_for(c.repo, w.task) })?
+            let rule = in_lang(held_rule(w.agent, carried, c.trust, folder), english)
+            let cmd = streaming(w.agent, held_back(w.agent, agent_command(w.agent, access, w.model, "$prompt$rule", folder), carried, c.trust)?)
+            if undecided(c.trust, carried) && carried.mark != c.carried.mark && w.agent != .Codex { c.notice = t("Berkas perintah di chat ini berbeda dari yang ada di proyek, jadi Claude Code berjalan tanpa perintah itu.", "The command files in this chat differ from the project's, so Claude Code runs without those commands.") }
             cmd = seeing(w.agent, cmd, w.page)
             cmd.env = queue.env.clone()
             if !c.plain && queue.env is .Some(env) {
@@ -640,7 +706,7 @@ priv fn dispatch(desk: Desk, mut c: Room, queue: AgentQueue, crews: Vec<Crew>) n
                 cmd.env = .Some(own)
             }
             c.busy.push(Busy { id: w.id, task: w.task.clone(), agent: w.agent, text: w.text.clone(), before, page: w.page.file.clone() })
-            let _ = desk.works.try_send(Work { ticket: Ticket { room: c.index, id: w.id }, agent: w.agent, cmd, limit_ns: TURN_LIMIT_NS })
+            let _ = desk.works.try_send(Work { ticket: Ticket { room: c.index, id: w.id }, agent: w.agent, cmd, limit_ns: TURN_LIMIT_NS, prep: if access == .Edit { prep_for(c, w.task) } else { .None } })
             ""
         } catch {
             GitError { message } => legible(message),
@@ -654,6 +720,12 @@ priv fn dispatch(desk: Desk, mut c: Room, queue: AgentQueue, crews: Vec<Crew>) n
             drop_page(c, w.page.file)
         }
     }
+}
+
+/// Persiapan folder kerja `task` menurut pilihan pengguna; `.None` jika belum dipilih.
+priv fn prep_for(c: Room, task: str) -> Option<Prep> {
+    if c.plain || !c.ready_by.chosen || (!c.ready_by.env && c.ready_by.command.is_empty()) { return .None }
+    .Some(Prep { repo: c.repo.clone(), folder: worktree_path(c.repo, task), env: if c.ready_by.env { c.kit.env.clone() } else { [] }, command: c.ready_by.command.clone(), done: ready_mark(c.repo, task) })
 }
 
 /// Membatalkan giliran `task` yang belum diserahkan; `.None` berarti semuanya.
@@ -772,11 +844,13 @@ priv fn answer(desk: Desk, mut c: Room, move request: Request, crews: Vec<Crew>)
                 desk.stopped.with { mut list => list.push(Ticket { room: c.index, id: b.id }) }
             }
         }
-        .Visit { .. } | .AddProject | .UseModel { .. } | .CheckUsage | .Chart | .SetCheck { .. } | .SetPersona { .. } | .SetPage { .. } | .OpenPage { .. } | .SharePage | .OpenBrowser | .ForgetPage { .. } | .UseEnglish { .. } => {}
+        .Visit { .. } | .AddProject | .UseModel { .. } | .CheckUsage | .Chart | .SetCheck { .. } | .SetPersona { .. } | .SetPage { .. } | .OpenPage { .. } | .SharePage | .OpenBrowser | .ForgetPage { .. } | .UseEnglish { .. } | .Trust { .. } | .Prepares { .. } => {}
         .Remove { task } => {
             idle(c, task)?
             c.review = .None
             discard_worktree(c.repo, open_worktree(c.repo, task)?)?
+            // Tidak ada kalau foldernya tidak pernah disiapkan.
+            let _ = std.sys.Fs.remove(ready_mark(c.repo, task)) ?? ()
             c.notice = t("Folder kerja chat ini dihapus", "This chat's working folder was deleted")
         }
     }

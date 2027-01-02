@@ -1,0 +1,70 @@
+namespace crossmatch
+
+test "pilihan persiapan disimpan dalam satu baris" {
+    assert !parse_ready("").chosen && !parse_ready("npm ci").chosen
+    assert parse_ready(ready_value(true, "npm ci")) == (Ready { chosen: true, env: true, command: "npm ci" })
+    assert parse_ready(ready_value(false, "")) == (Ready { chosen: true, env: false, command: "" })
+    assert parse_ready("salin") == (Ready { chosen: true, env: true, command: "" })
+}
+
+test "env disalin dan dependensi dipasang sekali di folder kerja" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
+        defer tmp.close_quiet()
+        let repo = tmp.path()
+        test_repo(repo)?
+        std.sys.write_text(std.path.join(repo, "package-lock.json"), "{}")?
+        assert find_kit(repo)? == no_kit()
+        std.sys.write_text(std.path.join(repo, ".gitignore"), "node_modules/\n.env\n")?
+        for d in ["web", "node_modules/a"] { std.sys.Fs.make_dir_all(std.path.join(repo, d))? }
+        std.sys.write_text(std.path.join(repo, "web/index.html"), "x")?
+        for e in [".env", "web/.env", "node_modules/a/.env"] { std.sys.write_text(std.path.join(repo, e), "RAHASIA=1")? }
+        let _ = git(repo, ["add", "--all"])?
+        let _ = git(repo, ["-c", "user.name=uji", "-c", "user.email=uji@contoh.test", "commit", "--quiet", "-m", "web"])?
+        let kit = find_kit(repo)?
+        assert kit == (Kit { env: [".env", "web/.env"], suggested: "npm ci" })
+        let tree = create_worktree(repo, "satu")?
+        let p = Prep { repo: repo.clone(), folder: tree.path.clone(), env: kit.env.clone(), command: "echo x >> node_modules.log; mkdir -p node_modules", done: ready_mark(repo, "satu") }
+        let steps: Vec<str> = []
+        for _ in 0..2 { assert prepare(p, .None, { => false }, { text => steps.push(text.clone()) }).is_empty() }
+        assert steps.len() == 1 && std.sys.Fs.read_text(std.path.join(tree.path, "node_modules.log"))? == "x\n"
+        assert std.sys.Fs.read_text(std.path.join(tree.path, "web/.env"))? == "RAHASIA=1"
+        std.sys.Fs.remove(std.path.join(tree.path, "node_modules.log"))?
+        // Isi .env tidak pernah menjadi bagian perubahan chat, dan foldernya tetap bisa dihapus.
+        assert worktree_diff(tree)?.is_empty()
+        discard_worktree(repo, tree)?
+    }
+}
+
+test "env tidak disalin jika tidak diabaikan git atau mengarah ke luar" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
+        defer tmp.close_quiet()
+        let out = std.r#test.TempDir.with_prefix("crossmatch-luar")?
+        defer out.close_quiet()
+        let repo = tmp.path()
+        test_repo(repo)?
+        let tree = create_worktree(repo, "satu")?
+        std.sys.Fs.make_dir_all(std.path.join(repo, "web"))?
+        for e in [".env", "web/.env"] { std.sys.write_text(std.path.join(repo, e), "RAHASIA=1")? }
+        let p = Prep { repo: repo.clone(), folder: tree.path.clone(), env: [".env", "web/.env"], command: "", done: ready_mark(repo, "satu") }
+        assert prepare(p, .None, { => false }, { _ => {} }).is_empty()
+        assert !std.sys.Fs.exists(std.path.join(tree.path, ".env"))?
+        std.sys.write_text(std.path.join(tree.path, ".gitignore"), ".env\n")?
+        let _ = std.sys.Process.run_status(std.sys.argv_command(["ln", "-s", out.path().clone(), std.path.join(tree.path, "web")]))?
+        assert prepare(p, .None, { => false }, { _ => {} }).is_empty()
+        assert std.sys.Fs.exists(std.path.join(tree.path, ".env"))? && !std.sys.Fs.exists(std.path.join(out.path(), ".env"))?
+    }
+}
+
+test "persiapan yang gagal dilaporkan dan dicoba lagi" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
+        defer tmp.close_quiet()
+        let dir = tmp.path()
+        let p = Prep { repo: dir.clone(), folder: dir.clone(), env: [], command: "echo rusak >&2; exit 3", done: ready_mark(dir, "satu") }
+        assert prepare(p, .None, { => false }, { _ => {} }).contains("rusak")
+        assert !std.sys.Fs.exists(p.done)?
+        assert prepare(p, .None, { => true }, { _ => {} }).is_empty() && !std.sys.Fs.exists(p.done)?
+    }
+}

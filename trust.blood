@@ -1,0 +1,129 @@
+/// Perintah yang dibawa proyek di dalam berkasnya: hook, server MCP, dan skill. `claude -p` dan
+/// `agy -p` memakainya tanpa bertanya, berbeda dari saat dibuka langsung. Di sini perintah itu baru
+/// dipakai setelah pengguna melihat dan mengizinkannya. Codex sudah mengabaikannya sendiri.
+namespace crossmatch
+
+/// Satu berkas pembawa perintah, dengan isinya untuk ditampilkan.
+@derive(Eq)
+pub struct CarriedFile { path: str, text: str }
+
+/// Semua pembawa perintah di satu proyek atau chat.
+@derive(Eq)
+pub struct Carried {
+    files: Vec<CarriedFile>,
+    /// Berubah setiap kali isi salah satu berkas berubah; kosong jika tidak ada berkasnya.
+    mark: str,
+    claude: bool,
+    agy: bool,
+}
+
+pub fn nothing_carried() -> Carried { Carried { files: [], mark: "", claude: false, agy: false } }
+
+/// Setelan izin di folder data, bukan di repo, supaya repo yang diunduh tidak bisa mengizinkan
+/// dirinya sendiri.
+pub const TRUST: str = "kepercayaan"
+
+/// Isi setelan untuk `mark` yang diizinkan atau ditolak.
+pub fn trust_value(mark: str, allow: bool) -> str { if allow { "ya $mark" } else { "tidak $mark" } }
+
+/// Apakah pengguna belum memutuskan isi yang sekarang.
+pub fn undecided(trust: str, c: Carried) -> bool { !c.files.is_empty() && trust != trust_value(c.mark, true) && trust != trust_value(c.mark, false) }
+
+/// Folder yang bisa memuat perintah. Di disk Windows, huruf besar dan kecil dianggap sama.
+priv const PLACES: [str; 6] = [".claude", ".mcp.json", ".agents", ".agent", "_agents", "_agent"]
+
+/// Apakah Claude Code bisa menjalankan sesuatu dari `path`.
+pub fn claude_reads(path: str) -> bool {
+    let parts = std.text.lower(path).split("/")
+    if parts.contains("node_modules") { return false }
+    if parts.len() == 1 && parts[0] == ".mcp.json" { return true }
+    for i in 0..parts.len() {
+        if parts[i] != ".claude" { continue }
+        // `.claude` sendiri adalah tautan atau repo lain.
+        if i + 1 == parts.len() { return true }
+        let next = parts[i + 1].clone()
+        return (i == 0 && next.starts_with("settings") && next.ends_with(".json")) || next == "skills" || next == "commands" || next == "agents" || next == "hooks" || next == "plugins"
+    }
+    false
+}
+
+/// Apakah Antigravity bisa menjalankan sesuatu dari `path`.
+pub fn agy_reads(path: str) -> bool {
+    let parts = std.text.lower(path).split("/")
+    let top = parts[0].clone()
+    if top != ".agents" && top != ".agent" && top != "_agents" && top != "_agent" { return false }
+    parts.len() == 1 || (parts.len() == 2 && (parts[1] == "hooks.json" || parts[1] == "mcp_config.json"))
+}
+
+priv const MAX_SHOWN: u64 = 1_500
+
+/// Pembawa perintah di `tree` (isi folder kerja chat, atau "HEAD") dan di folder utama `repo`.
+/// Claude Code juga membaca folder utama dari dalam worktree, termasuk berkas yang diabaikan git.
+pub fn carried_in(repo: str, folder: str, tree: str) -> Carried needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
+    let out = nothing_carried()
+    let lines: Vec<str> = []
+    for entry in git(repo, ["ls-tree", "-r", "-z", "--full-tree", tree.clone()])?.split("\u{0}") {
+        let parts = entry.split("\t")
+        if parts.len() < 2 { continue }
+        let path = entry[parts[0].len() + 1..entry.len()].clone()
+        if !claude_reads(path) && !agy_reads(path) { continue }
+        lines.push(entry.clone())
+        let info = parts[0].split(" ")
+        // Submodul tidak punya isi di repo ini.
+        let text = if info.len() == 3 && info[1] == "blob" { git(repo, ["cat-file", "blob", info[2].clone()])? } else { "" }
+        include(mut out, path, text)
+    }
+    let roots: Vec<str> = if folder == repo { [repo.clone()] } else { [repo.clone(), folder.clone()] }
+    for root in roots {
+        let ask: Vec<str> = ["ls-files", "-z", "--others", "--cached", "--"]
+        for p in PLACES { ask.push(":(icase)$p") }
+        for path in git(root, ask)?.split("\u{0}") {
+            if path.is_empty() || (!claude_reads(path) && !agy_reads(path)) { continue }
+            let full = std.path.join(root, path)
+            if !(std.sys.Fs.exists(full) ?? true) { continue }
+            let text = std.sys.Fs.read_text(full) ?? t("(tidak bisa dibaca)", "(cannot be read)")
+            // Di folder kerja, yang tercatat git sudah ada di `tree`.
+            if root != repo && out.files.any({ f => f.path == path }) { continue }
+            lines.push("$path\n$text")
+            include(mut out, path, text)
+        }
+    }
+    if !lines.is_empty() {
+        let raw = std.bytes.of_str(std.text.join(lines, "\u{0}"))
+        let sum = std.crypto.hkdf_sha256_extract([], raw.view_of())
+        out.mark = std.enc.base64_str(sum[..], .Standard)
+    }
+    out
+}
+
+priv fn include(mut c: Carried, path: str, text: str) {
+    if claude_reads(path) { c.claude = true }
+    if agy_reads(path) { c.agy = true }
+    let shown = clip(legible(text).trim(), MAX_SHOWN)
+    if !c.files.any({ f => f.path == path && f.text == shown }) { c.files.push(CarriedFile { path: printable(path), text: shown }) }
+}
+
+/// `cmd` milik `agent` yang tidak menjalankan perintah bawaan proyek, kecuali `trust` mengizinkan
+/// persis isi `c`. Antigravity belum punya cara untuk mengabaikannya, jadi gilirannya ditolak.
+pub fn held_back(agent: Agent, cmd: std.sys.Command, c: Carried, trust: str) -> std.sys.Command fails { GitError } {
+    let out = cmd.clone()
+    if c.files.is_empty() || trust == trust_value(c.mark, true) { return out }
+    match agent {
+        .Claude => if c.claude {
+            // Hanya setelan pengguna yang dibaca: hook, MCP, skill, dan `apiKeyHelper` proyek tidak.
+            out.args = ["--setting-sources", "user"]
+            for a in cmd.args { out.args.push(a.clone()) }
+        },
+        .Antigravity => if c.agy {
+            fail GitError { message: t("Antigravity tidak dijalankan, karena akan memakai hook atau server MCP dari proyek ini tanpa bertanya. Izinkan dulu perintah bawaan proyek, atau pakai agent lain.", "Antigravity was not started, because it would use this project's hooks or MCP servers without asking. Allow the project's own commands first, or use another agent.") }
+        },
+        .Codex => {}
+    }
+    out
+}
+
+/// Aturan tambahan saat `held_back` membuat Claude Code tidak memuat CLAUDE.md sendiri.
+pub fn held_rule(agent: Agent, c: Carried, trust: str, folder: str) -> str needs { std.sys.Fs } {
+    if agent != .Claude || !c.claude || trust == trust_value(c.mark, true) || !(std.sys.Fs.exists(std.path.join(folder, "CLAUDE.md")) ?? false) { return "" }
+    t("\n- Baca CLAUDE.md di folder ini dulu dan ikuti aturannya.", "\n- Read CLAUDE.md in this folder first and follow its rules.")
+}

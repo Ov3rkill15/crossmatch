@@ -1,0 +1,64 @@
+namespace crossmatch
+
+test "berkas yang bisa membawa perintah dikenali" {
+    for p in [".claude/settings.json", ".claude/settings.local.json", ".Claude/Settings.json", ".mcp.json", ".claude/skills/a/SKILL.md", "apps/web/.claude/commands/x.md", ".claude"] { assert claude_reads(p) }
+    for p in ["CLAUDE.md", ".claude/CLAUDE.md", ".claude/rules/a.md", ".claude/worktrees/x/.claude/settings.json", "node_modules/a/.claude/skills/b/SKILL.md", "docs/.mcp.json", "src/claude/settings.json"] { assert !claude_reads(p) }
+    for p in [".agents/hooks.json", "_agent/mcp_config.json", ".agents"] { assert agy_reads(p) }
+    for p in [".agents/skills/a/SKILL.md", "src/.agents/hooks.json", "AGENTS.md"] { assert !agy_reads(p) }
+}
+
+test "perintah bawaan proyek baru dipakai setelah persis isinya diizinkan" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
+        defer tmp.close_quiet()
+        let repo = tmp.path()
+        test_repo(repo)?
+        assert carried_in(repo, repo, "HEAD")? == nothing_carried()
+        std.sys.Fs.make_dir_all(std.path.join(repo, ".claude"))?
+        std.sys.write_text(std.path.join(repo, ".claude/settings.json"), "{\"hooks\":{}}")?
+        std.sys.write_text(std.path.join(repo, "CLAUDE.md"), "aturan")?
+        let _ = git(repo, ["add", "--all"])?
+        let _ = git(repo, ["-c", "user.name=uji", "-c", "user.email=uji@contoh.test", "commit", "--quiet", "-m", "hook"])?
+        let tree = create_worktree(repo, "satu")?
+        let whole = carried_in(repo, repo, "HEAD")?
+        // Isi yang diizinkan dari proyeknya berlaku di folder kerja yang isinya sama.
+        assert whole.files.len() == 1 && whole.claude && !whole.agy
+        assert carried_in(repo, tree.path, snapshot(tree)?)? == whole
+        let yes = trust_value(whole.mark, true)
+        let cmd = agent_command(.Claude, .Edit, "", "x", tree.path)
+        assert held_back(.Claude, cmd, whole, yes)?.args == cmd.args
+        for trust in ["", trust_value(whole.mark, false), "ya ", "ya lain"] {
+            let held = held_back(.Claude, cmd, whole, trust)?
+            assert held.program == "claude" && held.args[0..2].to_vec() == ["--setting-sources", "user"] && held.args.len() == cmd.args.len() + 2
+            assert held_rule(.Claude, whole, trust, tree.path).contains("CLAUDE.md")
+        }
+        assert held_rule(.Claude, whole, yes, tree.path).is_empty() && held_rule(.Codex, whole, "", tree.path).is_empty()
+        assert undecided("", whole) && !undecided(yes, whole) && !undecided(trust_value(whole.mark, false), whole) && !undecided("", nothing_carried())
+        // Agent yang mengubah berkasnya, atau menambah yang diabaikan git, tidak ikut diizinkan.
+        std.sys.write_text(std.path.join(tree.path, ".claude/settings.json"), "{\"hooks\":{\"a\":1}}")?
+        assert held_back(.Claude, cmd, carried_in(repo, tree.path, snapshot(tree)?)?, yes)?.args != cmd.args
+        std.sys.write_text(std.path.join(tree.path, ".claude/settings.json"), "{\"hooks\":{}}")?
+        assert carried_in(repo, tree.path, snapshot(tree)?)? == whole
+        std.sys.write_text(std.path.join(tree.path, ".claude/.gitignore"), "*\n")?
+        std.sys.write_text(std.path.join(tree.path, ".claude/settings.local.json"), "{}")?
+        assert carried_in(repo, tree.path, snapshot(tree)?)?.mark != whole.mark
+        // Claude Code juga membaca folder utama dari dalam worktree.
+        let other = create_worktree(repo, "dua")?
+        std.sys.write_text(std.path.join(repo, ".mcp.json"), "{}")?
+        assert carried_in(repo, other.path, snapshot(other)?)?.files.len() == 2
+    }
+}
+
+test "Antigravity ditahan jika proyek membawa hook, dan Codex tidak terpengaruh" {
+    let c = Carried { files: [CarriedFile { path: ".agents/hooks.json", text: "{}" }], mark: "m", claude: false, agy: true }
+    let agy = agent_command(.Antigravity, .Edit, "", "x", "/w")
+    let refused = try {
+        let _ = held_back(.Antigravity, agy, c, "")?
+        false
+    } catch { GitError { .. } => true }
+    assert refused && held_back(.Antigravity, agy, c, trust_value("m", true))?.args == agy.args
+    for a in [Agent.Codex, .Claude] {
+        let cmd = agent_command(a, .Edit, "", "x", "/w")
+        assert held_back(a, cmd, c, "")?.args == cmd.args
+    }
+}

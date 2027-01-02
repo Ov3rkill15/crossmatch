@@ -250,3 +250,42 @@ test "chat biasa hanya membaca, dan proyek lain tetap bekerja" {
         assert recent_projects(projects_path(data)) == [repo.clone()]
     }
 }
+
+test "perintah bawaan proyek ditahan sampai diizinkan, dan persiapan ikut setelah dipilih" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
+        defer tmp.close_quiet()
+        let home = std.r#test.TempDir.with_prefix("crossmatch-data")?
+        defer home.close_quiet()
+        let data = home.path().clone()
+        let repo = tmp.path()
+        test_repo(repo)?
+        std.sys.write_text(std.path.join(repo, ".mcp.json"), "{}")?
+        let held: Vec<bool> = []
+        let ready: Vec<bool> = []
+        let refused = false
+        let desk = new_desk(repo)
+        scope {
+            let clerk = fork { serve_desk(desk, data, repo, AgentQueue { env: .None, bypassed: false }) }
+            let b = wait_board(desk, { b => !b.carried.files.is_empty() })
+            ask(desk, .Trust { mark: "lain", allow: true })
+            refused = wait_board(desk, { b => !b.notice.is_empty() }).trust.is_empty()
+            for step in 0..2 {
+                ask(desk, .Send { chat: .None, text: "tugas $step", agents: [.Claude] })
+                let job = desk.works.recv() catch { std.sync.ChannelClosed {} => break }
+                held.push(job.cmd.args.contains("--setting-sources"))
+                ready.push(job.prep is .Some(_))
+                let _ = desk.inbox.try_send(.Ended { ticket: job.ticket, used: .None, status: "selesai", output: "jadi" })
+                ask(desk, .Trust { mark: b.carried.mark.clone(), allow: true })
+                ask(desk, .Prepares { env: false, command: "true" })
+                let _ = wait_board(desk, { b => b.ready.chosen && !b.trust.is_empty() && b.pending.is_empty() })
+            }
+            desk.closing.store(true, .Release)
+            std.sync.Channel.close(desk.works)
+            std.sync.Channel.close(desk.inbox)
+            clerk.join()
+        }
+        release_desk(move desk)
+        assert refused && held == [true, false] && ready == [false, true]
+    }
+}
