@@ -563,7 +563,7 @@ priv fn draw_composer(s: Pane, mut v: ui.View<Act>) {
                 if text.is_empty() { quiet(mut v, f, "slash", "/ Perintah", .Put { text: "/" }) }
                 v.space()
                 let names = [ agent_label(agent_name(a)) for a in targets(s) ]
-                say(mut v, "to", "Ke ${std.text.join(names, ", lalu ")}", 13.0, f.regular, SOFT)
+                say(mut v, "to", if names.len() == AGENTS.len() { "Ke semua agent" } else { "Ke ${std.text.join(names, ", lalu ")}" }, 13.0, f.regular, SOFT)
                 v.spacer("gap", .Fixed { pt: 6.0 }, .Fixed { pt: 1.0 })
                 if s.board.detail is .Some(d) && s.board.pending.any({ t => t.task == d.task }) {
                     button(mut v, f, "stop", "Hentikan", false, .Send { request: .Stop { chat: .Some(d.task.clone()) } })

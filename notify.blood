@@ -6,12 +6,17 @@ pub struct Alert { title: str, body: str }
 
 /// Notifikasi Windows. Teksnya dikirim sebagai base64 dan dimasukkan sebagai isi simpul XML, jadi
 /// judul chat tidak pernah dibaca sebagai skrip. Nama Crossmatch dipakai jika pintasannya sudah
-/// mendaftarkannya; kalau belum, Windows menampilkannya sebagai PowerShell.
+/// mendaftarkannya; kalau belum, Windows menampilkannya sebagai PowerShell. Jendela yang sedang dipakai
+/// ditanyakan ke Windows, karena di WSL jendela yang dikecilkan tetap dianggap aktif.
 priv const TOAST: str = """
 $$ErrorActionPreference = 'Stop'
+Add-Type 'using System; using System.Text; using System.Runtime.InteropServices; public class Front { [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n); }'
+$$front = New-Object Text.StringBuilder 300
+[void][Front]::GetWindowText([Front]::GetForegroundWindow(), $$front, 300)
+if ($$front.ToString().StartsWith('Crossmatch - ')) { exit }
 function Plain($$x) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($$x)) }
 [void][Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
-$$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(1)
+$$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(5)
 $$lines = $$xml.GetElementsByTagName('text')
 [void]$$lines.Item(0).AppendChild($$xml.CreateTextNode((Plain 'TITLE')))
 [void]$$lines.Item(1).AppendChild($$xml.CreateTextNode((Plain 'BODY')))
@@ -47,8 +52,9 @@ pub fn alert_for(agent: str, status: str, chat: str, place: str) -> Option<Alert
 pub fn ring(desk: Desk) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     loop {
         let alert = desk.alerts.recv() catch { std.sync.ChannelClosed {} => return }
-        if desk.closing.load(.Acquire) || desk.focused.load(.Acquire) { continue }
-        let cmd = if std.sys.Fs.exists(POWERSHELL) ?? false {
+        let windows = std.sys.Fs.exists(POWERSHELL) ?? false
+        if desk.closing.load(.Acquire) || (!windows && desk.focused.load(.Acquire)) { continue }
+        let cmd = if windows {
             std.sys.argv_command([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", toast_script(alert)])
         } else {
             std.sys.argv_command(["notify-send", "--app-name=Crossmatch", "--", alert.title, alert.body])
