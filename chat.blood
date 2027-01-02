@@ -76,7 +76,7 @@ priv const MAX_HISTORY: u64 = 40_000
 
 /// Perintah lengkap untuk `agent`: peran, memori, percakapan, lalu tugasnya. `plain` berarti chat
 /// biasa tanpa folder proyek. `persona` adalah peran dari pengguna untuk `agent` saja. `clash` adalah ketidakcocokan dengan chat lain, kosong jika tidak ada.
-pub fn chat_prompt(agent: Agent, plain: bool, persona: str, clash: str, notes: Vec<str>, history: Vec<Said>, text: str) -> str {
+pub fn chat_prompt(agent: Agent, plain: bool, persona: str, clash: str, page: Page, notes: Vec<str>, history: Vec<Said>, text: str) -> str {
     let me = agent_label(agent_name(agent))
     let memory = if notes.is_empty() { "(kosong)" } else { std.text.join([ "- ${clip(n, 1_000)}" for n in notes ], "\n") }
     // Yang terbaru lebih penting, jadi yang dibuang adalah yang terlama.
@@ -116,6 +116,7 @@ pub fn chat_prompt(agent: Agent, plain: bool, persona: str, clash: str, notes: V
     - Kerjakan hanya bagian yang ditujukan untukmu (@${agent_name(agent)}). Kalau pesannya tidak membagi tugas, ikuti pembagian peran di persona atau aturan proyek dan biarkan bagian agent lain. Kalau itu pun tidak ada, kerjakan semuanya.
     $rules
     - Kalau ada aturan proyek baru yang berguna untuk semua agent, usulkan dengan satu baris yang diawali "$PROPOSAL". Pengguna yang memutuskan.
+    ${page_rules(page)}
     """
 }
 

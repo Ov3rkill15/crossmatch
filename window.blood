@@ -36,6 +36,9 @@ pub enum Act {
     /// Mengubah halaman pratinjau yang belum disimpan.
     PageText { text: str },
     SavePage,
+    /// Memotret halaman yang sedang dibuka pengguna, atau melepasnya dari pesan berikutnya.
+    SharePage,
+    DropPage,
     /// Menulis persona agent di kotak pesan.
     EditPersona { agent: Agent },
     Send { request: Request },
@@ -65,7 +68,10 @@ pub enum Todo {
 
 /// Isi panel kanan.
 @derive(Eq, Copy)
-pub enum Tab { Changes, Fits, Notes, Crew, Preview }
+pub enum Tab { Changes, Fits, Notes, Crew, Preview, Browser }
+
+/// Halaman yang akan ikut dengan pesan berikutnya.
+pub struct Attached { page: Page, at: i64, image: ui.ImageId }
 
 /// Potret di panel Pratinjau; `raw` 0 berarti belum ada gambarnya.
 pub struct Picture { look: Look, page: str, at: i64, problem: str, image: ui.ImageId }
@@ -95,6 +101,10 @@ pub struct Pane {
     /// Halaman pratinjau yang sedang diubah, dan potret terakhirnya.
     paging: Option<str>,
     picture: Option<Picture>,
+    attached: Option<Attached>,
+    /// Sedang memotret halaman pengguna, dan masalahnya jika gagal.
+    sharing: bool,
+    share_problem: str,
     /// Pesan lama di chat yang terbuka ikut ditampilkan.
     older: bool,
     map: MapView,
@@ -114,7 +124,7 @@ pub struct Pane {
 
 /// Jendela kosong untuk `repo`.
 pub fn new_pane(repo: str) -> Pane {
-    Pane { draft: new_draft(), hushed: false, query: .None, tab: .Changes, picking: .None, merged: true, editing: .None, checking: .None, casting: .None, paging: .None, picture: .None, older: false, map: MapView {}, board: empty_board(repo), framed: false, maximized: false, faces: Faces {}, art: Map.new(), now: 0, zone: 0, step: 0 }
+    Pane { draft: new_draft(), hushed: false, query: .None, tab: .Changes, picking: .None, merged: true, editing: .None, checking: .None, casting: .None, paging: .None, picture: .None, attached: .None, sharing: false, share_problem: "", older: false, map: MapView {}, board: empty_board(repo), framed: false, maximized: false, faces: Faces {}, art: Map.new(), now: 0, zone: 0, step: 0 }
 }
 
 /// Menu di atas kotak pesan.
@@ -190,6 +200,7 @@ pub fn choices(s: Pane) -> Vec<Choice> {
         Choice { label: "Buka peta kode", act: .Map { on: true } },
         Choice { label: "Tambah proyek", act: .Send { request: .AddProject } },
     ]
+    all.push(Choice { label: "Browser: bagikan halaman", act: .Panel { tab: .Browser } })
     if !s.board.plain { all.push(Choice { label: "Pratinjau halaman web", act: .Panel { tab: .Preview } }) }
     if !s.board.plain { all.push(Choice { label: "Atur pemeriksaan kecocokan", act: .Panel { tab: .Fits } }) }
     for a in AGENTS { all.push(Choice { label: "Persona ${agent_label(agent_name(a))}", act: .EditPersona { agent: a } }) }
@@ -311,6 +322,17 @@ pub fn react(mut s: Pane, move act: Act) -> Vec<Todo> {
             s.paging = .None
             [.Ask { request: .SetPage { page } }]
         }
+        .SharePage => {
+            if s.sharing { return [] }
+            s.sharing = true
+            s.share_problem = ""
+            [.Ask { request: .SharePage }]
+        }
+        .DropPage => {
+            let .Some(a) = s.attached.clone() else { return [] }
+            s.attached = .None
+            [.Ask { request: .ForgetPage { file: a.page.file.clone() } }, .Focus]
+        }
         .EditPersona { agent } => {
             let kept = match s.casting { .Some(c) => c.kept.clone(), .None => draft_text(s.draft) }
             s.casting = .Some(Casting { repo: s.board.repo.clone(), agent, kept })
@@ -398,6 +420,11 @@ priv fn submit(mut s: Pane) -> Vec<Todo> {
     let agents = targets(s)
     let chat: Option<str> = match s.board.detail { .Some(d) => .Some(d.task.clone()), .None => .None }
     set_draft(mut s.draft, "")
+    if s.attached is .Some(a) {
+        let page = a.page.clone()
+        s.attached = .None
+        return [.Ask { request: .SendPage { chat, text, agents, page } }, .Focus]
+    }
     [.Ask { request: .Send { chat, text, agents } }, .Focus]
 }
 
@@ -488,6 +515,9 @@ priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: s
     let shown: u64 = 0
     // Gambar sebelumnya baru dilepas setelah gambar berikutnya tampil.
     let stale: u64 = 0
+    let shares: u64 = 0
+    let share_image: u64 = 0
+    let share_stale: u64 = 0
     loop {
         if try { std.sys.Signals.wait(signals, .Some(0))? is .Some(_) } catch { std.sys.IoError { .. } => true } { return 0 }
         let fresh = desk.board.with { b => if b.rev != pane.board.rev { Option<Board>.Some(b.clone()) } else { Option<Board>.None } }
@@ -513,6 +543,23 @@ priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: s
                 stale = match pane.picture { .Some(p) => p.image.raw.to_u64(), .None => 0 }
                 let raw: u64 = if s.rgba.is_empty() { 0 } else { ui.WindowHost.image(host, 0, s.rgba, s.w, s.h) }
                 pane.picture = .Some(Picture { look: s.look.clone(), page: s.page.clone(), at: s.at, problem: s.problem.clone(), image: ui.ImageId { raw: raw.to_u32() } })
+                r.invalidate_all()
+            }
+        }
+        if opened {
+            let next = desk.shared.with { s => if s.rev != shares { Option<Shared>.Some(s.clone()) } else { Option<Shared>.None } }
+            if move next is .Some(s) {
+                shares = s.rev
+                pane.sharing = false
+                pane.share_problem = s.problem.clone()
+                if s.problem.is_empty() {
+                    if pane.attached is .Some(old) { ask(desk, .ForgetPage { file: old.page.file.clone() }) }
+                    let host = r.window_handle(ui.app.MAIN)
+                    if share_stale != 0 { let _ = ui.WindowHost.release_image(host, share_stale) }
+                    share_stale = share_image
+                    share_image = ui.WindowHost.image(host, 0, s.rgba, SHOT_W, SHOT_H)
+                    pane.attached = .Some(Attached { page: s.page.clone(), at: s.at, image: ui.ImageId { raw: share_image.to_u32() } })
+                }
                 r.invalidate_all()
             }
         }

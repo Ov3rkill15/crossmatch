@@ -18,7 +18,7 @@ test "usulan memori dipisahkan dari jawaban" {
 
 test "perintah memuat memori dan ucapan terbaru, dan tetap muat di satu argumen" {
     let long: Vec<Said> = [ Said { who: "Codex", text: "$i ${std.text.repeat("é", 5000)}" } for i in 0..40u64 ]
-    let p = chat_prompt(.Claude, false, std.text.repeat("p", MAX_PERSONA), "", ["aturan satu"], long, std.text.repeat("x", 90_000))
+    let p = chat_prompt(.Claude, false, std.text.repeat("p", MAX_PERSONA), "", Page { file: "", title: "" }, ["aturan satu"], long, std.text.repeat("x", 90_000))
     assert p.contains("- aturan satu") && p.contains("[Codex]\n39 ") && !p.contains("[Codex]\n0 ")
     assert p.len() < 128 * 1024
 }

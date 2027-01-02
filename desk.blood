@@ -15,6 +15,14 @@ pub const TURN_LIMIT_NS: u64 = 15 * 60 * 1_000_000_000
 pub enum Request {
     /// Mengirim `text` ke `agents` secara bergiliran. `.None` membuat chat baru.
     Send { chat: Option<str>, text: str, agents: Vec<Agent> },
+    /// Seperti `Send`, dengan halaman yang dibagikan pengguna. Agent-nya hanya membaca dan menjawab.
+    SendPage { chat: Option<str>, text: str, agents: Vec<Agent>, page: Page },
+    /// Memotret halaman di browser bersama; hasilnya muncul di `Desk.shared`.
+    SharePage,
+    /// Membuka browser bersama.
+    OpenBrowser,
+    /// Menghapus potret yang batal dikirim.
+    ForgetPage { file: str },
     /// Membuka chat, atau halaman chat baru.
     Open { chat: Option<str> },
     /// Menyiapkan isi yang akan digabung untuk ditinjau.
@@ -163,7 +171,7 @@ enum Event {
 
 /// Pekerjaan sampingan yang tidak boleh menahan juru tulis.
 @derive(Eq)
-enum Errand { PickProject, OpenPage { look: Look }, Check { agent: Agent }, Chart { room: u64, repo: str, env: Option<Vec<str>>, notes: Vec<str> } }
+enum Errand { PickProject, OpenBrowser, OpenPage { look: Look }, Check { agent: Agent }, Chart { room: u64, repo: str, env: Option<Vec<str>>, notes: Vec<str> } }
 
 /// Bagian yang dipakai bersama oleh jendela, juru tulis, dan pekerja.
 pub struct Desk {
@@ -183,6 +191,9 @@ pub struct Desk {
     /// Halaman yang panelnya sedang terbuka, dan potret terakhirnya.
     look: std.sync.Mutex<Option<Look>>,
     shot: std.sync.Mutex<Shot>,
+    /// Pengguna menekan "Bagikan halaman ini", dan hasilnya.
+    sharing: std.sync.Atomic<bool>,
+    shared: std.sync.Mutex<Shared>,
 }
 
 /// Meja kosong untuk `repo`.
@@ -199,12 +210,14 @@ pub fn new_desk(repo: str) -> Desk {
         focused: std.sync.Atomic.new(false),
         look: std.sync.Mutex.new<Option<Look>>(.None),
         shot: std.sync.Mutex.new(no_shot()),
+        sharing: std.sync.Atomic.new(false),
+        shared: std.sync.Mutex.new(nothing_shared()),
     }
 }
 
 /// Melepas `desk` setelah juru tulis dan semua pekerja selesai.
 pub fn release_desk(move desk: Desk) {
-    let Desk { inbox, works, errands, board, watched, stopped, closing: _, alerts, focused: _, look, shot } = move desk
+    let Desk { inbox, works, errands, board, watched, stopped, closing: _, alerts, focused: _, look, shot, sharing: _, shared } = move desk
     std.sync.Channel.release(move inbox)
     std.sync.Channel.release(move works)
     std.sync.Channel.release(move errands)
@@ -214,6 +227,7 @@ pub fn release_desk(move desk: Desk) {
     let _ = std.sync.Mutex.into_inner(move stopped)
     let _ = std.sync.Mutex.into_inner(move look)
     let _ = std.sync.Mutex.into_inner(move shot)
+    let _ = std.sync.Mutex.into_inner(move shared)
 }
 
 /// Mengirim `request` ke juru tulis.
@@ -262,6 +276,10 @@ pub fn run_errands(desk: Desk, data: str, zone: i64) needs { std.sys.Process, st
             .OpenPage { look } => open_page(look, { => desk.closing.load(.Acquire) }) catch {
                 std.sys.IoError { path, .. } => { let _ = desk.inbox.try_send(.Trouble { text: "gagal menjalankan $path" }) }
             },
+            .OpenBrowser => {
+                let problem = open_browser({ => desk.closing.load(.Acquire) }) catch { std.sys.IoError { path, .. } => "gagal menjalankan $path" }
+                if !problem.is_empty() { let _ = desk.inbox.try_send(.Trouble { text: problem }) }
+            }
             .PickProject => {
                 let problem = try {
                     if pick_project({ => desk.closing.load(.Acquire) })? is .Some(repo) { ask(desk, .Visit { repo }) }
@@ -286,10 +304,10 @@ priv fn is_stopped(desk: Desk, ticket: Ticket) -> bool {
 }
 
 /// Giliran yang belum diserahkan ke pekerja.
-struct Waiting { id: i64, task: str, agent: Agent, model: str, text: str }
+struct Waiting { id: i64, task: str, agent: Agent, model: str, text: str, page: Page }
 
 /// Giliran yang ada di pekerja. `before` adalah isi folder kerja sebelum giliran itu.
-struct Busy { id: i64, task: str, agent: Agent, text: str, before: str }
+struct Busy { id: i64, task: str, agent: Agent, text: str, before: str, page: str }
 
 /// Satu proyek, atau chat biasa.
 struct Room {
@@ -387,6 +405,9 @@ pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { s
                 c.rooms[at].turns += 1
                 publish(desk, c)
             }
+            .Ask { request: .SharePage } => desk.sharing.store(true, .Release),
+            .Ask { request: .OpenBrowser } => { let _ = desk.errands.try_send(.OpenBrowser) }
+            .Ask { request: .ForgetPage { file } } => forget_page(file),
             .Ask { request: .OpenPage { look } } => { let _ = desk.errands.try_send(.OpenPage { look }) }
             .Ask { request: .SetPage { page } } => {
                 let at = c.shown
@@ -567,11 +588,17 @@ priv fn finish(mut c: Room, id: i64) needs { std.sys.Process, std.sys.Fs, sql.Db
     for i in 0..c.busy.len() {
         if c.busy[i].id != id { continue }
         let .Some(done) = take(mut c.busy, i) else { return }
+        drop_page(c, done.page)
         if c.plain { return }
         let tree = open_worktree(c.repo, done.task)?
         record_touched(id, touched_between(tree, done.before, snapshot(tree)?)?)?
         return
     }
+}
+
+/// Menghapus potret `file` jika tidak ada giliran lain yang masih membutuhkannya.
+priv fn drop_page(c: Room, file: str) needs { std.sys.Fs } {
+    if !c.waiting.any({ w => w.page.file == file }) && !c.busy.any({ b => b.page == file }) { forget_page(file) }
 }
 
 /// Mengeluarkan isi ke-`i`.
@@ -592,14 +619,17 @@ priv fn dispatch(desk: Desk, mut c: Room, queue: AgentQueue, crews: Vec<Crew>) n
         let .Some(w) = take(mut c.waiting, i) else { return }
         let problem = try {
             let before = if c.plain { "" } else { snapshot(open_worktree(c.repo, w.task)?)? }
-            let cmd = streaming(w.agent, agent_command(w.agent, if c.plain { .Read } else { .Edit }, w.model, prompt_for(w, c.plain, persona_of(c.personas, w.agent), if c.plain { "" } else { notice_for(c.repo, w.task) })?, folder_of(c, w.task)))
+            // Halaman yang dibagikan berisi tulisan orang lain, jadi giliran itu tidak boleh mengubah apa pun.
+            let access: Access = if c.plain || !w.page.file.is_empty() { .Read } else { .Edit }
+            let cmd = streaming(w.agent, agent_command(w.agent, access, w.model, prompt_for(w, c.plain, persona_of(c.personas, w.agent), if c.plain { "" } else { notice_for(c.repo, w.task) })?, folder_of(c, w.task)))
+            cmd = seeing(w.agent, cmd, w.page)
             cmd.env = queue.env.clone()
             if !c.plain && queue.env is .Some(env) {
                 let own = env.clone()
                 own.push("CROSSMATCH_NOTICE=${notice_path(c.repo, w.task)}")
                 cmd.env = .Some(own)
             }
-            c.busy.push(Busy { id: w.id, task: w.task.clone(), agent: w.agent, text: w.text.clone(), before })
+            c.busy.push(Busy { id: w.id, task: w.task.clone(), agent: w.agent, text: w.text.clone(), before, page: w.page.file.clone() })
             let _ = desk.works.try_send(Work { ticket: Ticket { room: c.index, id: w.id }, agent: w.agent, cmd, limit_ns: TURN_LIMIT_NS })
             ""
         } catch {
@@ -611,12 +641,13 @@ priv fn dispatch(desk: Desk, mut c: Room, queue: AgentQueue, crews: Vec<Crew>) n
             let _ = c.active.remove(w.id)
             record_end(w.id, "gagal", unix_now())?
             record_output(w.id, problem)?
+            drop_page(c, w.page.file)
         }
     }
 }
 
 /// Membatalkan giliran `task` yang belum diserahkan; `.None` berarti semuanya.
-priv fn drop_waiting(mut c: Room, task: Option<str>) needs { std.sys.Clock, sql.Db } fails { sql.Error } {
+priv fn drop_waiting(mut c: Room, task: Option<str>) needs { std.sys.Fs, std.sys.Clock, sql.Db } fails { sql.Error } {
     let i: u64 = 0
     while i < c.waiting.len() {
         if task is .Some(t) && c.waiting[i].task != t {
@@ -626,6 +657,7 @@ priv fn drop_waiting(mut c: Room, task: Option<str>) needs { std.sys.Clock, sql.
         let .Some(w) = take(mut c.waiting, i) else { return }
         let _ = c.active.remove(w.id)
         record_end(w.id, status_text(.Cancelled), unix_now())?
+        drop_page(c, w.page.file)
     }
 }
 
@@ -650,11 +682,11 @@ priv fn prompt_for(w: Waiting, plain: bool, persona: str, clash: str) -> str nee
         let (text, _) = split_proposals(output_of(r.id)? ?? "")
         history.push(Said { who: agent_label(r.agent), text: if text.is_empty() { "(${r.status})" } else { text } })
     }
-    chat_prompt(w.agent, plain, persona, clash, [ n.text.clone() for n in all_notes()? ], history, w.text)
+    chat_prompt(w.agent, plain, persona, clash, w.page, [ n.text.clone() for n in all_notes()? ], history, w.text)
 }
 
 /// Mencatat pesan untuk tiap agent dan menyiapkan folder kerja chat itu.
-priv fn send(mut c: Room, chat: Option<str>, text: str, agents: Vec<Agent>, crews: Vec<Crew>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
+priv fn send(mut c: Room, chat: Option<str>, text: str, agents: Vec<Agent>, page: Page, crews: Vec<Crew>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
     if text.trim().is_empty() || agents.is_empty() { fail GitError { message: "tulis pesannya dulu" } }
     let task = match chat {
         .Some(t) => t.clone(),
@@ -679,7 +711,7 @@ priv fn send(mut c: Room, chat: Option<str>, text: str, agents: Vec<Agent>, crew
         for k in crews { if k.agent == agent { model = k.model.clone() } }
         record_model(id, model)?
         let _ = c.active.insert(id, false)
-        c.waiting.push(Waiting { id, task: task.clone(), agent, model, text: text.clone() })
+        c.waiting.push(Waiting { id, task: task.clone(), agent, model, text: text.clone(), page: page.clone() })
     }
     c.opened = .Some(task)
     c.review = .None
@@ -687,7 +719,8 @@ priv fn send(mut c: Room, chat: Option<str>, text: str, agents: Vec<Agent>, crew
 
 priv fn answer(desk: Desk, mut c: Room, move request: Request, crews: Vec<Crew>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
     match move request {
-        .Send { chat, text, agents } => send(mut c, chat, text, agents, crews)?,
+        .Send { chat, text, agents } => send(mut c, chat, text, agents, Page { file: "", title: "" }, crews)?,
+        .SendPage { chat, text, agents, page } => send(mut c, chat, with_page(text, page), agents, page, crews)?,
         .Open { chat } => {
             c.opened = chat
             c.review = .None
@@ -729,7 +762,7 @@ priv fn answer(desk: Desk, mut c: Room, move request: Request, crews: Vec<Crew>)
                 desk.stopped.with { mut list => list.push(Ticket { room: c.index, id: b.id }) }
             }
         }
-        .Visit { .. } | .AddProject | .UseModel { .. } | .CheckUsage | .Chart | .SetCheck { .. } | .SetPersona { .. } | .SetPage { .. } | .OpenPage { .. } => {}
+        .Visit { .. } | .AddProject | .UseModel { .. } | .CheckUsage | .Chart | .SetCheck { .. } | .SetPersona { .. } | .SetPage { .. } | .OpenPage { .. } | .SharePage | .OpenBrowser | .ForgetPage { .. } => {}
         .Remove { task } => {
             idle(c, task)?
             c.review = .None

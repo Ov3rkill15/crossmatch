@@ -83,34 +83,59 @@ if (-not $$p.WaitForExit(20000)) { $$p.Kill(); exit 4 }
 if (-not (Test-Path $$shot)) { exit 5 }
 Add-Type -AssemblyName System.Drawing
 $$from = New-Object Drawing.Bitmap $$shot
+"""
+
+/// Menulis `$$from` ke 'OUT' sebagai piksel BGRA, utuh dan di tengah.
+priv const PIXELS: str = """
 $$to = New-Object Drawing.Bitmap WIDTH, HEIGHT, ([Drawing.Imaging.PixelFormat]::Format32bppArgb)
 $$pen = [Drawing.Graphics]::FromImage($$to)
 $$pen.InterpolationMode = 'HighQualityBicubic'
 $$pen.PixelOffsetMode = 'HighQuality'
-$$pen.DrawImage($$from, 0, 0, WIDTH, HEIGHT)
+$$fit = [Math]::Min(WIDTH / $$from.Width, HEIGHT / $$from.Height)
+$$w = [int]($$from.Width * $$fit)
+$$h = [int]($$from.Height * $$fit)
+$$pen.Clear([Drawing.Color]::FromArgb(255, 24, 12, 18))
+$$pen.DrawImage($$from, [int]((WIDTH - $$w) / 2), [int]((HEIGHT - $$h) / 2), $$w, $$h)
 $$bits = $$to.LockBits((New-Object Drawing.Rectangle 0, 0, WIDTH, HEIGHT), 'ReadOnly', 'Format32bppArgb')
 $$raw = New-Object byte[] (WIDTH * HEIGHT * 4)
 [Runtime.InteropServices.Marshal]::Copy($$bits.Scan0, $$raw, 0, $$raw.Length)
 [IO.File]::WriteAllBytes((Plain 'OUT'), $$raw)
 """
 
-priv fn coded(text: str) -> str {
+pub fn coded(text: str) -> str {
     let raw = std.bytes.of_str(text)
     std.enc.base64_str(raw.view_of(), .Standard)
 }
 
 /// Skrip Windows untuk `page`; `mode` "open" membukanya di browser pengguna.
 pub fn page_script(page: str, out: str, mode: str) -> str {
-    // Ukuran dan mode lebih dulu, karena base64 bisa kebetulan memuat hurufnya.
-    SHOOT.replace("'MODE'", "'$mode'").replace("WIDTH", "$SHOT_W").replace("HEIGHT", "$SHOT_H").replace("'PAGE'", "'${coded(page)}'").replace("'OUT'", "'${coded(out)}'")
+    "${SHOOT.replace("'MODE'", "'$mode'").replace("'PAGE'", "'${coded(page)}'")}\n${picture_script(out)}"
 }
 
-priv fn windows_path(path: str) -> str needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+/// Bagian skrip yang menulis `$$from` ke `out`.
+pub fn picture_script(out: str) -> str {
+    // Ukurannya lebih dulu, karena base64 bisa kebetulan memuat hurufnya.
+    PIXELS.replace("WIDTH", "$SHOT_W").replace("HEIGHT", "$SHOT_H").replace("'OUT'", "'${coded(out)}'")
+}
+
+/// Piksel RGBA dari hasil `picture_script`; kosong jika tidak lengkap.
+pub fn read_picture(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read(path)?
+    if raw.len() != SHOT_W * SHOT_H * 4 { return [] }
+    for i in 0..SHOT_W * SHOT_H {
+        let blue = raw[i * 4]
+        raw[i * 4] = raw[i * 4 + 2]
+        raw[i * 4 + 2] = blue
+    }
+    raw
+}
+
+pub fn windows_path(path: str) -> str needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     run_agent(std.sys.argv_command(["wslpath", "-w", path.clone()]), 5_000_000_000, { => false })?.stdout.trim().clone()
 }
 
-priv fn powershell(script: str, cancelled: || -> bool) -> End needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
-    run_agent(std.sys.argv_command([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", script.clone()]), 40_000_000_000, { => cancelled() })?.end
+pub fn powershell(script: str, cancelled: || -> bool) -> AgentRun needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    run_agent(std.sys.argv_command([POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", script.clone()]), 40_000_000_000, { => cancelled() })?
 }
 
 /// Alamat `page` untuk browser Windows.
@@ -145,21 +170,13 @@ pub fn shoot(look: Look, data: str, now: i64, cancelled: || -> bool) -> Shot nee
     }
     let out = std.path.join(data, "pratinjau.raw")
     shot.problem = try {
-        let end = powershell(page_script(target_of(look, shot.page)?, "${windows_path(data)?}\\pratinjau.raw", "shot"), { => cancelled() })?
+        let end = powershell(page_script(target_of(look, shot.page)?, "${windows_path(data)?}\\pratinjau.raw", "shot"), { => cancelled() })?.end
         match end {
             .Exited { exit: .Code { code: 0 } } => {
-                let raw = std.sys.Fs.read(out)?
-                if raw.len() != SHOT_W * SHOT_H * 4 { "Gambarnya tidak lengkap." } else {
-                    for i in 0..SHOT_W * SHOT_H {
-                        let blue = raw[i * 4]
-                        raw[i * 4] = raw[i * 4 + 2]
-                        raw[i * 4 + 2] = blue
-                    }
-                    shot.w = SHOT_W
-                    shot.h = SHOT_H
-                    shot.rgba = raw
-                    ""
-                }
+                shot.w = SHOT_W
+                shot.h = SHOT_H
+                shot.rgba = read_picture(out)?
+                if shot.rgba.is_empty() { "Gambarnya tidak lengkap." } else { "" }
             }
             .Exited { exit: .Code { code: 3 } } => "Edge atau Chrome tidak ditemukan di Windows.",
             .Exited { exit: .Code { code: 4 } } | .TimedOut => "Halamannya terlalu lama dimuat.",
@@ -176,14 +193,25 @@ priv const LOOK_EVERY_MS: i64 = 900
 priv const RETRY_NS: u64 = 5_000_000_000
 
 /// Memotret ulang `desk.look` setiap kali isi foldernya berubah, sampai jendela ditutup. Selama
-/// panelnya tertutup, tidak ada yang dijalankan.
+/// panelnya tertutup, tidak ada yang dijalankan. Halaman pengguna hanya dipotret saat ia memintanya.
 pub fn watch_page(desk: Desk, data: str) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let seen = ""
     let last: Option<Look> = .None
     let at: u64 = 0
     let settled = true
+    let shares: u64 = 0
+    // Agent sudah dihentikan saat jendela ditutup, jadi potretnya tidak dipakai lagi.
+    defer { let _ = std.sys.Fs.remove_tree(shares_dir(data)) ?? () }
     while !desk.closing.load(.Acquire) {
         std.sys.Clock.sleep(std.time.millis(LOOK_EVERY_MS))
+        if desk.sharing.swap(false, .AcqRel) {
+            shares += 1
+            let page = share_page(data, shares, unix_now(), { => desk.closing.load(.Acquire) })
+            desk.shared.with { mut s =>
+                page.rev = s.rev + 1
+                s = page.clone()
+            }
+        }
         let .Some(look) = desk.look.with { l => l.clone() } else {
             last = .None
             continue

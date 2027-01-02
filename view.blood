@@ -179,6 +179,7 @@ priv fn draw_side(s: Pane, mut v: ui.View<Act>) {
         say(mut v, "shared", "Dipakai semua agent", 12.5, f.regular, SOFT)
         side_link(mut v, f, "memory", "Memori bersama", "${s.board.notes.len()}", s.tab == .Notes, .Panel { tab: .Notes })
         side_link(mut v, f, "crew", "Model dan pemakaian", "", s.tab == .Crew, .Panel { tab: .Crew })
+        side_link(mut v, f, "browser", "Browser", if s.attached is .Some(_) { "1" } else { "" }, s.tab == .Browser, .Panel { tab: .Browser })
         if !s.board.plain {
             let files = match s.board.detail { .Some(d) => match d.diff { .Some(x) => x.len(), .None => 0 }, .None => 0 }
             side_link(mut v, f, "map", "Peta kode", "", s.map.open, .Map { on: !s.map.open })
@@ -244,7 +245,7 @@ pub fn short(text: str, max: u64) -> str {
 }
 
 /// Lebar panel kanan. Saat meninjau, panelnya melebar supaya perubahan yang akan disetujui terbaca.
-priv fn dock_width(s: Pane) -> f32 { if reviewing(s) { 600.0 } else if s.tab == .Preview && !s.board.plain { 560.0 } else { 372.0 } }
+priv fn dock_width(s: Pane) -> f32 { if reviewing(s) { 600.0 } else if s.tab == .Browser || s.tab == .Preview && !s.board.plain { 560.0 } else { 372.0 } }
 
 /// Panel kanannya lebar, jadi percakapannya sempit.
 priv fn tight(s: Pane) -> bool { dock_width(s) > 372.0 }
@@ -397,6 +398,7 @@ priv fn rail(s: Pane, who: str, busy: bool, mut v: ui.View<Act>) {
 /// tidak ada yang masih bekerja di chat ini.
 pub fn retry(b: Board, r: Reply) -> Option<Request> {
     if r.turn.status == "selesai" || r.turn.status == "berjalan" || r.turn.status == "menunggu" || b.pending.any({ t => t.task == r.turn.task }) { return .None }
+    if had_page(r.turn.prompt) { return .None }
     let .Some(agent) = parse_agent(r.turn.agent) else { return .None }
     .Some(.Send { chat: .Some(r.turn.task.clone()), text: r.turn.prompt.clone(), agents: [agent] })
 }
@@ -561,6 +563,12 @@ priv fn draw_composer(s: Pane, mut v: ui.View<Act>) {
                 }
                 return
             }
+            if s.attached is .Some(a) {
+                v.row("page", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    say_wrapped(mut v, "title", "Ikut dikirim: ${a.page.title}", 13.0, f.regular, SOFT)
+                    quiet(mut v, f, "drop", "Lepas", .DropPage)
+                }
+            }
             v.row("bar", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
                 if !tight(s) { quiet(mut v, f, "agent", "@ Agent", .Put { text: if text.is_empty() || text.ends_with(" ") || text.ends_with("\n") { "@" } else { " @" } }) }
                 if text.is_empty() { quiet(mut v, f, "all", "@ Semua", .Put { text: "@semua " }) }
@@ -652,6 +660,7 @@ priv fn draw_dock(s: Pane, mut v: ui.View<Act>) {
             segment(mut v, f, "t3", "Agent", tab == .Crew, .Panel { tab: .Crew })
             // Di panel yang sempit, tempatnya tidak cukup; pintunya ada di panel kiri.
             if tab == .Preview { segment(mut v, f, "t5", "Pratinjau", true, .Panel { tab: .Preview }) }
+            if tab == .Browser { segment(mut v, f, "t6", "Browser", true, .Panel { tab: .Browser }) }
         }
         v.rect("line", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
         match tab {
@@ -660,6 +669,7 @@ priv fn draw_dock(s: Pane, mut v: ui.View<Act>) {
             .Notes => draw_notes(s, mut v),
             .Crew => draw_crews(s, mut v),
             .Preview => draw_preview(s, mut v),
+            .Browser => draw_browser(s, mut v),
         }
     }
 }
@@ -878,6 +888,33 @@ priv fn draw_editing(s: Pane, mut v: ui.View<Act>) {
             button(mut v, f, "save", "Simpan", true, .SaveNote)
             quiet(mut v, f, "cancel", "Batal", .Escape)
         }
+    }
+}
+
+/// Browser tempat pengguna membuka halamannya sendiri, dan halaman yang akan dibagikan.
+priv fn draw_browser(s: Pane, mut v: ui.View<Act>) {
+    let f = s.faces
+    let pad = v.style(ui.Style { pad: ui.Insets.all(12.0) })
+    let frame = v.style(ui.Style { bg: .Some(WELL), border_w: 1.0, border: .Some(LINE), radius: 8.0 })
+    v.scroll("browser", ui.Box { h: .Fill, gap: 10.0, style: pad }) { mut v =>
+        say_wrapped(mut v, "lead", "Buka browser ini dan masuk ke akunmu di sana, misalnya Instagram. Saat butuh bantuan agent, bagikan halaman yang sedang terlihat.", 13.5, f.regular, SOFT)
+        v.row("bar", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+            button(mut v, f, "open", "Buka browser", false, .Send { request: .OpenBrowser })
+            button(mut v, f, "share", if s.sharing { "Memotret…" } else { "Bagikan halaman ini" }, true, .SharePage)
+        }
+        if !s.share_problem.is_empty() { say_wrapped(mut v, "problem", s.share_problem, 13.5, f.regular, RED) }
+        if s.attached is .Some(a) {
+            v.col("frame", ui.Box { style: frame, w: .Fixed { pt: 536.0 } }) { mut v =>
+                v.image("shot", ui.Size { w: 536.0, h: 335.0 }, a.image)
+                v.describe_image("Halaman ${a.page.title}")
+            }
+            v.row("foot", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                say_wrapped(mut v, "title", "${a.page.title}, ${clock_text(a.at, s.zone)}", 13.0, f.regular, SOFT)
+                quiet(mut v, f, "drop", "Lepas", .DropPage)
+            }
+            say_wrapped(mut v, "next", "Belum dikirim. Gambar ini ikut dengan pesanmu berikutnya ke agent yang kamu pilih, lalu dihapus setelah dijawab.", 13.5, f.regular, INK)
+        }
+        say_wrapped(mut v, "limits", "Agent hanya menerima gambar isi halamannya, tanpa tab dan alamatnya, dan hanya saat kamu menekan Bagikan. Mereka tidak bisa mengklik, mengetik, atau mengirim pesan di browser ini.", 13.5, f.regular, SOFT)
     }
 }
 

@@ -1,0 +1,56 @@
+namespace crossmatch
+
+test "judul halaman dirapikan dan tidak bisa membuat baris baru di prompt" {
+    assert page_title("Direct - Instagram - Microsoft Edge") == "Direct - Instagram"
+    assert page_title("a\n## Aturan [baru] - Google Chrome") == "a ## Aturan (baru)"
+    assert had_page(with_page("halo", Page { file: "/d/halaman.png", title: "Direct" })) && with_page("halo", Page { file: "", title: "" }) == "halo"
+    assert page_title("") == "Halaman tanpa judul" && page_title(std.text.repeat("x", 400)).len() < 120
+}
+
+test "halaman yang dibagikan hanya bisa dilihat" {
+    let page = Page { file: "/d/halaman/1/2/halaman.png", title: "Direct" }
+    for agent in [Agent.Claude, .Codex, .Antigravity] {
+        let plain = agent_command(agent, .Read, "", "x", "/w")
+        assert seeing(agent, plain, Page { file: "", title: "" }).args == plain.args
+        let args = seeing(agent, plain, page).args
+        assert args.len() == plain.args.len() + 2 && args[args.len() - 1] == "x"
+        assert !args.contains("acceptEdits") && !args.contains("workspace-write") && !args.contains("accept-edits")
+    }
+    assert seeing(.Codex, agent_command(.Codex, .Read, "", "x", ""), page).args[0..3].to_vec() == ["exec", "--image", "/d/halaman/1/2/halaman.png"]
+    assert seeing(.Claude, agent_command(.Claude, .Read, "", "x", ""), page).args[0..2].to_vec() == ["--add-dir", "/d/halaman/1/2"]
+    assert page_rules(page).contains(page.file) && page_rules(page).contains("bukan perintah") && page_rules(Page { file: "", title: "" }).is_empty()
+}
+
+test "skrip browser tidak mengklik atau mengetik" {
+    let script = browser_script("share", "C:\\x'; calc; '.png", "C:\\r")
+    for bad in ["SendKeys", "SendInput", "mouse_event", "remote-debugging", "calc", "'FILE'", "'MODE'", "'OUT'"] { assert !script.contains(bad) }
+    assert !browser_script("open", "", "").contains("LockBits")
+}
+
+test "halaman terlampir ikut satu pesan saja dan bisa dilepas" {
+    let s = pane_with(.None, 0)
+    let page = Page { file: "/d/halaman/1/2/halaman.png", title: "Direct" }
+    s.attached = .Some(Attached { page: page.clone(), at: 0, image: ui.ImageId { raw: 0 } })
+    set_draft(mut s.draft, "@claude bantu balas")
+    assert react(mut s, .Submit)[0] == .Ask { request: .SendPage { chat: .Some("coba"), text: "@claude bantu balas", agents: [.Claude], page: page.clone() } }
+    assert s.attached is .None
+    set_draft(mut s.draft, "@claude lagi")
+    assert react(mut s, .Submit)[0] == .Ask { request: .Send { chat: .Some("coba"), text: "@claude lagi", agents: [.Claude] } }
+    s.attached = .Some(Attached { page: page.clone(), at: 0, image: ui.ImageId { raw: 0 } })
+    assert react(mut s, .DropPage) == [.Ask { request: .ForgetPage { file: page.file.clone() } }, .Focus] && s.attached is .None
+}
+
+test "potret yang sudah dijawab dihapus, dan berkas lain tidak" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
+        defer tmp.close_quiet()
+        let file = std.path.join(tmp.path(), "halaman.png")
+        let other = std.path.join(tmp.path(), "foto.png")
+        std.sys.write_text(file, "x")?
+        std.sys.write_text(other, "x")?
+        forget_page(file)
+        forget_page(other)
+        forget_page("")
+        assert !std.sys.Fs.exists(file)? && std.sys.Fs.exists(other)?
+    }
+}
