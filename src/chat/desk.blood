@@ -697,8 +697,8 @@ priv fn dispatch(desk: Desk, mut c: Room, queue: AgentQueue, crews: Vec<Crew>) n
             // Diperiksa di folder kerjanya sendiri, karena agent bisa saja mengubah berkasnya.
             let carried = if c.plain { nothing_carried() } else { carried_in(c.repo, folder, before)? }
             let prompt = prompt_for(english, w, c.plain, persona_of(c.personas, w.agent), if c.plain { "" } else { notice_for(c.repo, w.task) })?
-            let rule = in_lang(held_rule(w.agent, carried, c.trust, folder), english)
-            let cmd = streaming(w.agent, held_back(w.agent, agent_command(w.agent, access, w.model, "$prompt$rule", folder), carried, c.trust)?)
+            let rule = in_lang("${held_rule(w.agent, carried, c.trust, folder)}${tests_rule(w.agent, access, c.check)}", english)
+            let cmd = streaming(w.agent, held_back(w.agent, with_tests(w.agent, agent_command(w.agent, access, w.model, "$prompt$rule", folder), c.check), carried, c.trust)?)
             if undecided(c.trust, carried) && carried.mark != c.carried.mark && w.agent != .Codex { c.notice = t("Berkas perintah di chat ini berbeda dari yang ada di proyek, jadi Claude Code berjalan tanpa perintah itu.", "The command files in this chat differ from the project's, so Claude Code runs without those commands.") }
             cmd = seeing(w.agent, cmd, w.page)
             cmd.env = queue.env.clone()

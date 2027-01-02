@@ -98,6 +98,7 @@ priv fn run_jobs(repo: str, jobs: Vec<Job>, limit: u64) -> u8 needs { std.sys.St
     if queue.bypassed { warn_user(t("peringatan: ${queue_bypassed()}", "warning: ${queue_bypassed()}")) }
     let data = data_dir(std.sys.Env.var("HOME") ?? "")
     let trust = load_setting(data, TRUST, repo)
+    let check = load_check(data, repo)
     // Ditolak sebelum ada folder kerja yang dibuat.
     for j in jobs { let _ = held_back(j.agent, agent_command(j.agent, .Edit, "", "", ""), carried_in(repo, repo, "HEAD")?, trust)? }
     let trees = create_worktrees(repo, jobs, far_home(data, repo))?
@@ -109,7 +110,8 @@ priv fn run_jobs(repo: str, jobs: Vec<Job>, limit: u64) -> u8 needs { std.sys.St
         for i in 0..jobs.len() {
             ids.push(record_start(jobs[i], started, process_mark(std.sys.Process.pid()))?)
             let found = carried_in(repo, trees[i].path, snapshot(trees[i])?)?
-            let cmd = held_back(jobs[i].agent, agent_command(jobs[i].agent, .Edit, "", "${jobs[i].prompt}${in_lang(held_rule(jobs[i].agent, found, trust, trees[i].path), english_here())}", trees[i].path), found, trust)?
+            let rule = in_lang("${held_rule(jobs[i].agent, found, trust, trees[i].path)}${tests_rule(jobs[i].agent, .Edit, check)}", english_here())
+            let cmd = held_back(jobs[i].agent, with_tests(jobs[i].agent, agent_command(jobs[i].agent, .Edit, "", "${jobs[i].prompt}$rule", trees[i].path), check), found, trust)?
             cmd.env = queue.env.clone()
             cmds.push(cmd)
         }

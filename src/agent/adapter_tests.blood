@@ -138,3 +138,20 @@ test "agent tidak menerima stdin dan argumennya tidak berubah" {
         assert echo.stdout == "a b|$$(id)|it's|"
     }
 }
+
+test "Claude Code hanya boleh menjalankan perintah tes pilihan pengguna, persis seperti tertulis" {
+    assert test_commands(" npm run lint && python3 -m pytest -q ") == ["npm run lint", "python3 -m pytest -q"]
+    // Koma, kurung, dan bintang bisa menambah aturan izin lain.
+    for bad in ["", "npm test &&", "a),Bash(b", "npm *", "npm test; ls", "npm test | tail", "a\nb", "echo (x)", "a, b", "'a'"] { assert test_commands(bad).is_empty() }
+    let cmd = agent_command(.Claude, .Edit, "opus", "x", "/w")
+    let wide = with_tests(.Claude, cmd, "npm test")
+    assert wide.args.contains("$CLAUDE_TOOLS,Bash(npm test)") && wide.args.len() == cmd.args.len()
+    assert with_tests(.Claude, cmd, "npm *").args == cmd.args && with_tests(.Claude, cmd, "").args == cmd.args
+    let read = agent_command(.Claude, .Read, "", "x", "/w")
+    assert with_tests(.Claude, read, "npm test").args == read.args && tests_rule(.Claude, .Read, "npm test") == ""
+    for a in [Agent.Codex, .Antigravity] {
+        let other = agent_command(a, .Edit, "", "x", "/w")
+        assert with_tests(a, other, "npm test").args == other.args && tests_rule(a, .Edit, "npm test") == ""
+    }
+    assert tests_rule(.Claude, .Edit, "npm test").contains("`npm test`")
+}

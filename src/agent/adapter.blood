@@ -54,7 +54,7 @@ pub fn agent_name(agent: Agent) -> str {
 pub enum Access {
     /// Hanya membaca dan menjawab.
     Read,
-    /// Mengubah file serta menjalankan `blood check` dan `blood test`. Sandbox atau izin bawaan CLI
+    /// Mengubah file serta menjalankan `blood check`, `blood test`, dan perintah dari `with_tests`. Sandbox atau izin bawaan CLI
     /// untuk hal lain tetap aktif.
     Edit,
 }
@@ -62,13 +62,51 @@ pub enum Access {
 /// Izin tambahan agy untuk satu sesi; pengaturan pengguna tidak diubah.
 priv const AGY_SETTINGS: str = "{\"permissions\":{\"allow\":[\"command(blood check)\",\"command(blood test)\"]}}"
 
+/// Izin tambahan Claude Code untuk satu giliran.
+pub const CLAUDE_TOOLS: str = "Bash(blood check),Bash(blood check *),Bash(blood test),Bash(blood test *)"
+
+/// Perintah di `check`, yang dipisah `&&`, yang bisa diizinkan tanpa bertanya. Kosong jika ada
+/// bagian yang isinya bukan perintah sederhana, karena aturan izinnya bisa berarti lain.
+pub fn test_commands(check: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in check.split("&&") {
+        let one = part.trim()
+        if one.is_empty() { return [] }
+        for i in 0..one.len() {
+            let b = one.byte(i)
+            if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == ' ' || b == '-' || b == '_' || b == '.' || b == '/' || b == ':' || b == '=' || b == '@' || b == '+') { return [] }
+        }
+        out.push(one.clone())
+    }
+    out
+}
+
+/// `cmd` milik `agent` yang juga boleh menjalankan `check`, perintah pilihan pengguna, persis seperti
+/// yang ditulis. Hanya untuk Claude Code yang sedang mengubah berkas.
+pub fn with_tests(agent: Agent, cmd: std.sys.Command, check: str) -> std.sys.Command {
+    let out = cmd.clone()
+    if agent != .Claude { return out }
+    for i in 0..out.args.len() {
+        if out.args[i] != CLAUDE_TOOLS { continue }
+        for c in test_commands(check) { out.args[i] = "${out.args[i]},Bash($c)" }
+        break
+    }
+    out
+}
+
+/// Memberi tahu Claude Code perintah yang diizinkan `with_tests`.
+pub fn tests_rule(agent: Agent, access: Access, check: str) -> str {
+    if agent != .Claude || access != .Edit || test_commands(check).is_empty() { return "" }
+    t("\n- Untuk memeriksa hasilmu, jalankan `$check` persis seperti itu, tanpa tambahan apa pun. Perintah itu sudah diizinkan.", "\n- To check your work, run `$check` exactly like that, with nothing added. That command is already allowed.")
+}
+
 /// Perintah non-interaktif `agent` untuk `prompt`, dijalankan di `cwd`. `model` kosong berarti
 /// bawaan CLI.
 pub fn agent_command(agent: Agent, access: Access, model: str, prompt: str, cwd: str) -> std.sys.Command {
     let edit = access == .Edit
     let args: Vec<str> = match agent {
         .Claude => if edit {
-            ["claude", "--permission-mode", "acceptEdits", "--allowedTools", "Bash(blood check),Bash(blood check *),Bash(blood test),Bash(blood test *)", "-p", prompt.clone()]
+            ["claude", "--permission-mode", "acceptEdits", "--allowedTools", CLAUDE_TOOLS, "-p", prompt.clone()]
         } else {
             ["claude", "--permission-mode", "manual", "-p", prompt.clone()]
         },

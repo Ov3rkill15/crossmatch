@@ -1006,6 +1006,9 @@ priv fn draw_fits(s: Pane, mut v: ui.View<Act>) {
                 v.row("suggest", ui.Box {}) { mut v => button(mut v, f, "use", t("Isi dengan ${s.board.suggested}", "Use ${s.board.suggested}"), false, .CheckText { text: s.board.suggested.clone() }) }
             }
             say_wrapped(f, mut v, "risk", t("Berjalan sendiri setiap ada perubahan dan bisa menjalankan kode yang ditulis agent, tanpa sandbox.", "Runs by itself on every change and can run code written by agents, without a sandbox."), 12.5, f.regular, FAINT)
+            if !text.trim().is_empty() {
+                say_wrapped(f, mut v, "allowed", if test_commands(text).is_empty() { t("Claude Code tetap harus meminta izin untuk perintah ini, karena isinya bukan perintah sederhana.", "Claude Code still needs permission for this command, because it is not a simple command.") } else { t("Claude Code juga boleh menjalankannya tanpa bertanya, persis seperti yang tertulis.", "Claude Code may also run it without asking, exactly as written.") }, 12.5, f.regular, FAINT)
+            }
             if text.trim() != s.board.check {
                 v.row("bar", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                     button(mut v, f, "save", if text.trim().is_empty() { t("Kembali ke bawaan", "Back to the default") } else { t("Simpan dan periksa", "Save and check") }, true, .SaveCheck)
