@@ -106,16 +106,16 @@ pub fn draw_map(s: Pane, mut v: ui.View<Act>) {
     let h = std.num.max(160.0, v.height() - 118.0 - 51.0 - 112.0)
     v.col("map", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.row("bar", ui.Box { style: bar, h: .Fixed { pt: 50.0 }, align: .Center, gap: 6.0 }) { mut v =>
-            say(mut v, "title", "Peta kode", 15.0, f.semi, INK)
+            say(f, mut v, "title", t("Peta kode", "Code map"), 15.0, f.semi, INK)
             v.space()
-            quiet(mut v, f, "less", "Kecilkan", .MapZoom { closer: false, x: w / 2.0, y: h / 2.0, w, h })
-            quiet(mut v, f, "more", "Perbesar", .MapZoom { closer: true, x: w / 2.0, y: h / 2.0, w, h })
-            quiet(mut v, f, "again", "Perbarui", .Send { request: .Chart })
-            quiet(mut v, f, "back", "Kembali ke chat", .Map { on: false })
+            quiet(mut v, f, "less", t("Kecilkan", "Zoom out"), .MapZoom { closer: false, x: w / 2.0, y: h / 2.0, w, h })
+            quiet(mut v, f, "more", t("Perbesar", "Zoom in"), .MapZoom { closer: true, x: w / 2.0, y: h / 2.0, w, h })
+            quiet(mut v, f, "again", t("Perbarui", "Refresh"), .Send { request: .Chart })
+            quiet(mut v, f, "back", t("Kembali ke chat", "Back to chat"), .Map { on: false })
         }
         v.rect("l1", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
         match s.board.atlas {
-            .None => v.col("wait", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => say(mut v, "text", "Membaca hubungan antar berkas", 14.0, f.regular, SOFT) },
+            .None => v.col("wait", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => say(f, mut v, "text", t("Membaca hubungan antar berkas", "Reading how files relate"), 14.0, f.regular, SOFT) },
             .Some(a) => {
                 draw_field(s, a, w, h, mut v)
                 v.rect("l2", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
@@ -177,7 +177,7 @@ priv fn draw_field(s: Pane, a: Atlas, w: f32, h: f32, mut v: ui.View<Act>) {
         }
         for l in labels(s, a, at, inks, lit, w, h, mut v) {
             let pad = v.style(ui.Style { pad: ui.Insets { left: l.x, top: l.y } })
-            v.col_ix(l.spot, ui.Box { w: .Fill, h: .Fill, style: pad }) { mut v => say(mut v, "name", l.text, 12.0, f.regular, if s.map.pick == .Some(l.spot) { INK } else { SOFT }) }
+            v.col_ix(l.spot, ui.Box { w: .Fill, h: .Fill, style: pad }) { mut v => say(f, mut v, "name", l.text, 12.0, f.regular, if s.map.pick == .Some(l.spot) { INK } else { SOFT }) }
         }
     }
     v.on_input { move e =>
@@ -236,37 +236,37 @@ priv fn draw_facts(s: Pane, a: Atlas, mut v: ui.View<Act>) {
         if s.map.pick is .Some(i) && i < a.spots.len() {
             let p = a.spots[i]
             v.row("head", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-                say(mut v, "path", if p.note { "Catatan memori" } else { short(p.label, 56) }, 13.5, if p.note { f.semi } else { f.mono }, INK)
+                say(f, mut v, "path", if p.note { t("Catatan memori", "Memory note") } else { short(p.label, 56) }, 13.5, if p.note { f.semi } else { f.mono }, INK)
                 v.space()
-                if !p.note { quiet(mut v, f, "use", "Sebut di chat", .Put { text: "`${p.label}` " }) }
+                if !p.note { quiet(mut v, f, "use", t("Sebut di chat", "Mention in chat"), .Put { text: "`${p.label}` " }) }
             }
-            if p.note { say_wrapped(mut v, "text", short(p.label, 170), 13.0, f.regular, SOFT) }
+            if p.note { say_wrapped(f, mut v, "text", short(p.label, 170), 13.0, f.regular, SOFT) }
             let uses: Vec<str> = [ spot_name(a.spots[t.to]) for t in a.ties if t.from == i ]
             let used: Vec<str> = [ spot_name(a.spots[t.from]) for t in a.ties if t.to == i ]
-            if !p.known { say(mut v, "unknown", "Hubungan untuk jenis berkas ini belum bisa dibaca.", 13.0, f.regular, SOFT) }
-            if !uses.is_empty() { say(mut v, "uses", listing(if p.note { "Menyebut" } else { "Memakai" }, uses), 13.0, f.regular, SOFT) }
-            if !used.is_empty() { say(mut v, "used", listing("Dipakai", used), 13.0, f.regular, SOFT) }
+            if !p.known { say(f, mut v, "unknown", t("Hubungan untuk jenis berkas ini belum bisa dibaca.", "Relations for this kind of file cannot be read yet."), 13.0, f.regular, SOFT) }
+            if !uses.is_empty() { say(f, mut v, "uses", listing(if p.note { t("Menyebut", "Mentions") } else { t("Memakai", "Uses") }, uses), 13.0, f.regular, SOFT) }
+            if !used.is_empty() { say(f, mut v, "used", listing(t("Dipakai", "Used by"), used), 13.0, f.regular, SOFT) }
             let who = changers(s.board.fit, p.label)
-            if !who.is_empty() { say(mut v, "who", short("${if clashing(s.board.fit, p.label) { "Tidak cocok" } else { "Diubah" }} di ${std.text.join([ chat_title(s, t) for t in who ], ", ")}", 90), 13.0, f.regular, spot_ink(s, p)) }
+            if !who.is_empty() { say(f, mut v, "who", short("${if clashing(s.board.fit, p.label) { tr(f, "Tidak cocok", "Clash") } else { tr(f, "Diubah", "Changed") }} ${tr(f, "di", "in")} ${std.text.join([ in_lang(chat_title(s, k), f.english) for k in who ], ", ")}", 90), 13.0, f.regular, spot_ink(s, p)) }
         } else {
             let files = [ p.links for p in a.spots if !p.note ].len()
-            say(mut v, "count", "$files berkas, ${a.ties.len()} hubungan${if a.left_out > 0 { ". ${a.left_out} berkas lain tidak digambar" } else { "" }}", 13.5, f.regular, INK)
-            say(mut v, "hint", "Klik titik untuk melihat hubungannya, seret untuk menggeser, putar roda untuk memperbesar.", 13.0, f.regular, SOFT)
+            say(f, mut v, "count", "${t("$files berkas, ${a.ties.len()} hubungan", "$files files, ${a.ties.len()} relations")}${if a.left_out > 0 { t(". ${a.left_out} berkas lain tidak digambar", ". ${a.left_out} more files are not drawn") } else { "" }}", 13.5, f.regular, INK)
+            say(f, mut v, "hint", t("Klik titik untuk melihat hubungannya, seret untuk menggeser, putar roda untuk memperbesar.", "Click a dot to see its relations, drag to move, scroll to zoom."), 13.0, f.regular, SOFT)
             if a.problem.is_empty() {
                 v.row("legend", ui.Box { gap: 16.0, align: .Center }) { mut v =>
-                    for k in [("Berkas", DUST), ("Diubah chat", GREEN), ("Tidak cocok", RED), ("Catatan memori", GOLD)] {
+                    for k in [(t("Berkas", "File"), DUST), (t("Diubah chat", "Changed by a chat"), GREEN), (t("Tidak cocok", "Clash"), RED), (t("Catatan memori", "Memory note"), GOLD)] {
                         v.row(k.0, ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
                             v.canvas_static("dot", ui.Size { w: 9.0, h: 9.0 }) { mut c => c.arc(ui.canvas.Pt { x: 4.5, y: 4.5 }, 2.0, 0.0, 6.2832, ui.canvas.StrokeStyle { width: 4.0, ink: k.1 }) }
-                            say(mut v, "name", k.0, 12.5, f.regular, SOFT)
+                            say(f, mut v, "name", k.0, 12.5, f.regular, SOFT)
                         }
                     }
                 }
-            } else { say_wrapped(mut v, "problem", a.problem, 12.5, f.regular, RED) }
+            } else { say_wrapped(f, mut v, "problem", a.problem, 12.5, f.regular, RED) }
         }
     }
 }
 
 priv fn listing(verb: str, names: Vec<str>) -> str {
     let first = std.text.join([ n.clone() for n in names[0..std.num.min(5, names.len())] ], ", ")
-    "$verb $first${if names.len() > 5 { ", dan ${names.len() - 5} lainnya" } else { "" }}"
+    "$verb $first${if names.len() > 5 { t(", dan ${names.len() - 5} lainnya", ", and ${names.len() - 5} more") } else { "" }}"
 }

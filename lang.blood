@@ -1,0 +1,77 @@
+/// Bahasa tampilan. Setiap tulisan untuk pengguna membawa kedua bahasanya, dan baru dipilih saat
+/// digambar, jadi bahasanya bisa diganti kapan saja, termasuk untuk pesan yang sudah ada.
+namespace crossmatch
+
+// Dari area pemakaian pribadi. `printable` membuangnya dari keluaran agent, supaya agent tidak bisa
+// menampilkan isi yang berbeda di tiap bahasa.
+priv const OPEN: u32 = 0x10f0f0
+priv const TURN: u32 = 0x10f0f1
+priv const SHUT: u32 = 0x10f0f2
+
+/// Tulisan dalam bahasa Indonesia dan Inggris. Boleh memuat tulisan lain yang dibuat `t`.
+pub fn t(id: str, en: str) -> str { "\u{10f0f0}$id\u{10f0f1}$en\u{10f0f2}" }
+
+/// Apakah `code` tanda milik `t`.
+pub fn is_language_mark(code: u32) -> bool { code >= OPEN && code <= SHUT }
+
+/// `text` dalam satu bahasa.
+pub fn in_lang(text: str, english: bool) -> str {
+    if !text.contains("\u{10f0f0}") && !text.contains("\u{10f0f1}") && !text.contains("\u{10f0f2}") { return text.clone() }
+    let out = ""
+    // Bahasa di tiap lapisan yang sedang terbuka.
+    let open: Vec<bool> = []
+    for c in text.chars() {
+        let code: u32 = c
+        if code == OPEN {
+            open.push(false)
+        } else if code == TURN {
+            if open.len() > 0 { open[open.len() - 1] = true }
+        } else if code == SHUT {
+            let _ = open.pop() ?? false
+        } else if open.all({ x => x == english }) {
+            std.text.push_char(mut out, c)
+        }
+    }
+    out
+}
+
+/// `id` atau `en` untuk jendela yang memakai `f`.
+pub fn tr(f: Faces, id: str, en: str) -> str { if f.english { en.clone() } else { id.clone() } }
+
+/// Berkas pilihan bahasa di folder data.
+priv fn language_path(data: str) -> str { std.path.join(data, "bahasa") }
+
+/// Apakah tampilannya berbahasa Inggris. Sebelum dipilih, mengikuti `locale`; pemakai lama tetap
+/// berbahasa Indonesia.
+pub fn load_english(data: str, locale: str) -> bool needs { std.sys.Fs } {
+    match (std.sys.Fs.read_text(language_path(data)) ?? "").trim() {
+        "en" => true,
+        "id" => false,
+        _ => !locale.starts_with("id") && !(std.sys.Fs.exists(projects_path(data)) ?? false),
+    }
+}
+
+pub fn save_english(data: str, english: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(data)?
+    std.sys.write_text(language_path(data), if english { "en\n" } else { "id\n" })?
+}
+
+/// Bahasa dari lingkungan, misalnya "id_ID.UTF-8".
+pub fn locale_now() -> str needs { std.sys.Env } {
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] { if std.sys.Env.var_non_empty(name) is .Some(x) { return x } }
+    ""
+}
+
+/// Keadaan giliran yang tercatat di riwayat, untuk ditampilkan.
+pub fn status_word(status: str) -> str {
+    match status {
+        "selesai" => t("selesai", "done"),
+        "gagal" => t("gagal", "failed"),
+        "batas waktu" => t("batas waktu", "out of time"),
+        "dibatalkan" => t("dibatalkan", "stopped"),
+        "terputus" => t("terputus", "interrupted"),
+        "berjalan" => t("berjalan", "running"),
+        "menunggu" => t("menunggu", "waiting"),
+        _ => status.clone(),
+    }
+}

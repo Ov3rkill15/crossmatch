@@ -65,7 +65,7 @@ priv fn known_models(agent: Agent) -> Vec<Model> {
 
 /// Nama model pilihan `c`.
 pub fn model_label(c: Crew) -> str {
-    if c.model.is_empty() { return "Bawaan" }
+    if c.model.is_empty() { return t("Bawaan", "Default") }
     for m in c.models { if m.id == c.model { return m.label.clone() } }
     c.model.clone()
 }
@@ -110,9 +110,9 @@ pub fn check_crew(agent: Agent, cwd: str, zone: i64, cancelled: || -> bool) -> C
                 c.limits = codex_limits(text, zone)
             }
         }
-        if c.limits.is_empty() { "CLI tidak melaporkan pemakaian. Pastikan sudah masuk ke akunnya." } else { "" }
+        if c.limits.is_empty() { t("CLI tidak melaporkan pemakaian. Pastikan sudah masuk ke akunnya.", "The CLI does not report usage. Make sure you are signed in.") } else { "" }
     } catch {
-        std.sys.IoError { path, .. } => "Tidak bisa menjalankan $path",
+        std.sys.IoError { path, .. } => t("Tidak bisa menjalankan $path", "Cannot run $path"),
     }
     c.problem = problem
     c
@@ -176,7 +176,7 @@ pub fn claude_limits(text: str) -> Vec<Limit> {
         let used = std.num.parse_i64(line[colon + 2..end]) ?? -1
         if used < 0 { continue }
         let name = line[0..colon].clone()
-        let label = if name == "Current session" { "5 jam" } else { name.replace("Current week (all models)", "Minggu ini").replace("Current week", "Minggu ini") }
+        let label = if name == "Current session" { t("5 jam", "5 hours") } else { name.replace("Current week (all models)", t("Minggu ini", "This week")).replace("Current week", t("Minggu ini", "This week")) }
         let resets = ""
         let at = std.text.find(line, "resets ") ?? line.len()
         if at < line.len() {
@@ -203,7 +203,7 @@ priv fn local_words(text: str) -> str {
     let clock = clock_text((hour % 12 + if time.ends_with("pm") { 12 } else { 0 }) * 3600 + minute * 60, 0)
     if parts.len() == 1 { return clock }
     let day = parts[0].clone().split(" ")
-    if day.len() == 2 { for m in MONTHS { if m.0 == day[0] { return "${day[1]} ${m.1} $clock" } } }
+    if day.len() == 2 { for m in MONTHS { if m.0 == day[0] { return "${day[1]} ${t(m.1, m.0)} $clock" } } }
     text.clone()
 }
 
@@ -212,7 +212,7 @@ pub fn date_text(secs: i64, zone: i64) -> str {
     let d = std.time.civil_from_days((secs + zone) / 86400)
     let iso = std.text.show(d)
     let month = std.num.parse_u64(iso[5..7]) ?? 1
-    "${std.num.parse_i64(iso[8..10]) ?? 1} ${MONTHS[month - 1].1} ${clock_text(secs, zone)}"
+    "${std.num.parse_i64(iso[8..10]) ?? 1} ${t(MONTHS[month - 1].1, MONTHS[month - 1].0)} ${clock_text(secs, zone)}"
 }
 
 /// Model dari `agy models`: id, tab, lalu namanya.
@@ -235,12 +235,12 @@ priv fn read_agy(text: str, zone: i64) -> Vec<Limit> fails { std.json.Bad } {
     let raw = std.bytes.of_str(text)
     let groups = std.json.Cursor.new(raw.view_of()).field("command")?.field("data")?.field("groups")?
     while groups.next_elem()? is .Some(g) {
-        let group = printable(g.str_or("name", "")?.replace(" Models", "").replace(" models", "").replace(" and ", " dan "))
+        let group = printable(g.str_or("name", "")?).replace(" Models", "").replace(" models", "").replace(" and ", t(" dan ", " and "))
         let buckets = g.field("buckets")?
         while buckets.next_elem()? is .Some(b) {
             let left = b.f64_or("remaining_fraction", 1.0)?
             let used = std.num.max(0, std.num.min(100, 100 - (left * 100.0 + 0.5).to_i64()))
-            let label = match b.str_or("window", "")? { "5h" => "5 jam", "weekly" => "Minggu ini", other => printable(other) }
+            let label = match b.str_or("window", "")? { "5h" => t("5 jam", "5 hours"), "weekly" => t("Minggu ini", "This week"), other => printable(other) }
             let at = b.str_or("reset_time", "")?
             let when = std.time.parse_rfc3339(at) catch { std.Malformed { .. } => std.time.Timestamp { ns: 0 } }
             let resets = if when.ns > 0 { date_text(when.ns / 1_000_000_000, zone) } else { "" }
@@ -281,7 +281,7 @@ pub fn codex_limits(text: str, zone: i64) -> Vec<Limit> {
             let .Some(w) = limits.opt_field(key)? else { continue }
             if w.kind()? != .Object { continue }
             let minutes = w.i64_or("windowDurationMins", 0)?
-            let label = if minutes == 10080 { "Minggu ini" } else if minutes >= 1440 { "${minutes / 1440} hari" } else { "${minutes / 60} jam" }
+            let label = if minutes == 10080 { t("Minggu ini", "This week") } else if minutes >= 1440 { t("${minutes / 1440} hari", "${minutes / 1440} days") } else { t("${minutes / 60} jam", "${minutes / 60} hours") }
             let at = w.i64_or("resetsAt", 0)?
             out.push(Limit { group: "", label, used: (w.f64_or("usedPercent", 0.0)? + 0.5).to_i64(), resets: if at > 0 { date_text(at, zone) } else { "" } })
         }

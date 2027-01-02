@@ -63,16 +63,16 @@ priv fn hear_claude(line: str, cwd: str) -> Vec<Heard> fails { std.json.Bad } {
             "tool_use" => {
                 let name = p.str_or("name", "")?
                 let .Some(input) = p.opt_field("input")? else { continue }
-                let file = near(input.str_or("file_path", "")?, cwd)
+                let file = printable(near(input.str_or("file_path", "")?, cwd))
                 let text = match name {
-                    "Read" => "Membaca $file",
-                    "Edit" | "MultiEdit" => "Mengubah $file",
-                    "Write" => "Menulis $file",
-                    "Bash" => "Menjalankan ${input.str_or("command", "")?}",
-                    "Grep" | "Glob" => "Mencari ${input.str_or("pattern", "")?}",
-                    "WebSearch" => "Mencari di web: ${input.str_or("query", "")?}",
-                    "Task" | "Agent" => "Meminta bantuan agent lain: ${input.str_or("description", "")?}",
-                    _ => "Memakai $name",
+                    "Read" => t("Membaca $file", "Reading $file"),
+                    "Edit" | "MultiEdit" => t("Mengubah $file", "Editing $file"),
+                    "Write" => t("Menulis $file", "Writing $file"),
+                    "Bash" => "${t("Menjalankan", "Running")} ${printable(input.str_or("command", "")?)}",
+                    "Grep" | "Glob" => "${t("Mencari", "Searching")} ${printable(input.str_or("pattern", "")?)}",
+                    "WebSearch" => "${t("Mencari di web:", "Searching the web:")} ${printable(input.str_or("query", "")?)}",
+                    "Task" | "Agent" => "${t("Meminta bantuan agent lain:", "Asking another agent:")} ${printable(input.str_or("description", "")?)}",
+                    _ => t("Memakai ${printable(name)}", "Using ${printable(name)}"),
                 }
                 out.push(.Step { text })
             }
@@ -100,7 +100,7 @@ priv fn hear_codex(line: str, cwd: str) -> Vec<Heard> fails { std.json.Bad } {
             let text = item.str_or("text", "")?
             if started { [Heard.Quiet] } else if item.str_or("phase", "")? == "final_answer" { [Heard.Answer { text }] } else { [Heard.Say { text }] }
         }
-        "command_execution" => if started { [Heard.Step { text: "Menjalankan ${bare_command(item.str_or("command", "")?)}" }] } else { [Heard.Quiet] },
+        "command_execution" => if started { [Heard.Step { text: "${t("Menjalankan", "Running")} ${printable(bare_command(item.str_or("command", "")?))}" }] } else { [Heard.Quiet] },
         "file_change" => {
             // Selalu dilaporkan saat selesai; awalnya tidak selalu ada.
             if started { return [Heard.Quiet] }
@@ -109,10 +109,10 @@ priv fn hear_codex(line: str, cwd: str) -> Vec<Heard> fails { std.json.Bad } {
                 let list = found
                 while list.next_elem()? is .Some(x) { names.push(near(x.str_or("path", "")?, cwd)) }
             }
-            [Heard.Step { text: "Mengubah ${std.text.join(names, ", ")}" }]
+            [Heard.Step { text: "${t("Mengubah", "Editing")} ${printable(std.text.join(names, ", "))}" }]
         }
-        "web_search" => if started { [Heard.Quiet] } else { [Heard.Step { text: "Mencari di web: ${item.str_or("query", "")?}" }] },
-        "mcp_tool_call" => if started { [Heard.Step { text: "Memakai ${item.str_or("tool", "")?}" }] } else { [Heard.Quiet] },
+        "web_search" => if started { [Heard.Quiet] } else { [Heard.Step { text: "${t("Mencari di web:", "Searching the web:")} ${printable(item.str_or("query", "")?)}" }] },
+        "mcp_tool_call" => if started { [Heard.Step { text: "${t("Memakai", "Using")} ${printable(item.str_or("tool", "")?)}" }] } else { [Heard.Quiet] },
         _ => [Heard.Quiet],
     }
 }
@@ -134,12 +134,14 @@ priv fn bare_command(text: str) -> str {
 /// tampil sebagai jawaban, bukan sebagai langkah.
 pub fn step_text(heard: Heard) -> Option<str> {
     let text = match heard {
-        .Step { text } | .Say { text } => text.clone(),
+        // Bagian dari agent sudah dibersihkan di `hear`.
+        .Step { text } => text.clone(),
+        .Say { text } => printable(text),
         .Quiet | .Answer { .. } | .Trouble { .. } => "",
     }
-    for line in printable(text).lines() {
+    for line in legible(text).lines() {
         let bare = line.trim()
-        if !bare.is_empty() && !bare.starts_with(PROPOSAL) { return .Some(clip(bare, 160)) }
+        if !bare.is_empty() && !is_proposal(bare) { return .Some(clip(bare, 160)) }
     }
     .None
 }

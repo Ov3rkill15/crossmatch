@@ -8,7 +8,7 @@ test "judul chat tidak bisa menjadi bagian skrip notifikasi" {
 
 test "kabar hanya untuk giliran yang berakhir sendiri" {
     let .Some(a) = alert_for("claude", "selesai", "tulis fitur", "toko") else { assert false; return }
-    assert a == (Alert { title: "Claude Code selesai", body: "tulis fitur\ntoko" })
+    assert a == (Alert { title: t("Claude Code selesai", "Claude Code is done"), body: "tulis fitur\ntoko" })
     assert alert_for("codex", "gagal", "x", "toko") is .Some(_)
     assert alert_for("codex", "dibatalkan", "x", "toko") is .None
 }

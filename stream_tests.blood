@@ -20,7 +20,7 @@ priv const CODEX: [str; 6] = [
 
 priv fn heard_from(agent: Agent, lines: [str]) -> Vec<str> {
     let out: Vec<str> = []
-    for l in lines { for h in hear(agent, l, "/w") { if step_text(h) is .Some(t) { out.push(t) } } }
+    for l in lines { for h in hear(agent, l, "/w") { if step_text(h) is .Some(x) { out.push(in_lang(x, false)) } } }
     out
 }
 

@@ -118,20 +118,21 @@ priv fn draw_head(s: Pane, mut v: ui.View<Act>) {
     v.row("head", ui.Box { h: .Fixed { pt: 44.0 }, align: .Center, gap: 12.0, style: bar }) { mut v =>
         if s.framed { v.on_drag { e => pull(e, MOVE) } }
         v.row("left", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
-            say(mut v, "title", "Crossmatch", 16.0, f.semi, INK)
-            quiet(mut v, f, "repo", if s.board.plain { "Chat biasa" } else if s.board.branch.is_empty() { repo_name(s.board.repo) } else { "${repo_name(s.board.repo)}, cabang ${s.board.branch}" }, .Query { text: "proyek" })
+            say(f, mut v, "title", "Crossmatch", 16.0, f.semi, INK)
+            quiet(mut v, f, "repo", if s.board.plain { t("Chat biasa", "Plain chat") } else if s.board.branch.is_empty() { repo_name(s.board.repo) } else { t("${repo_name(s.board.repo)}, cabang ${s.board.branch}", "${repo_name(s.board.repo)}, branch ${s.board.branch}") }, .Query { text: tr(f, "proyek", "project") })
         }
         v.row("find", ui.Box { w: .Fixed { pt: 380.0 }, h: .Fixed { pt: 30.0 }, align: .Center, style: find }) { mut v =>
             v.on_click(.Palette)
-            say(mut v, "label", "Cari atau jalankan perintah", 13.5, f.regular, SOFT)
+            say(f, mut v, "label", t("Cari atau jalankan perintah", "Search or run a command"), 13.5, f.regular, SOFT)
             v.space()
-            v.row("cap", ui.Box { w: .Hug, style: cap }) { mut v => say(mut v, "k", "Ctrl K", 12.0, f.regular, SOFT) }
+            v.row("cap", ui.Box { w: .Hug, style: cap }) { mut v => say(f, mut v, "k", "Ctrl K", 12.0, f.regular, SOFT) }
         }
         v.row("right", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End, gap: 12.0 }) { mut v =>
             v.row("mode", ui.Box { w: .Hug, style: well }) { mut v =>
-                segment(mut v, f, "one", "Digabung", s.merged, .Merged { on: true })
-                segment(mut v, f, "many", "Dipisah", !s.merged, .Merged { on: false })
+                segment(mut v, f, "one", t("Digabung", "Joined"), s.merged, .Merged { on: true })
+                segment(mut v, f, "many", t("Dipisah", "Split"), !s.merged, .Merged { on: false })
             }
+            quiet(mut v, f, "language", if f.english { "Bahasa Indonesia" } else { "English" }, .Send { request: .UseEnglish { on: !f.english } })
             if s.framed { draw_frame_buttons(s, mut v) }
         }
     }
@@ -141,7 +142,7 @@ priv fn segment(mut v: ui.View<Act>, f: Faces, key: str, label: str, on: bool, m
     let style = v.style(ui.Style { bg: .Some(if on { ui.Color.from_rgb(0xffffff, 0.09) } else { ui.Color.clear() }), hover_bg: .Some(LIFT), radius: 7.0, pad: ui.Insets.xy(12.0, 0.0), animate: true })
     v.row(key, ui.Box { style, w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center }) { mut v =>
         v.on_click(move act)
-        say(mut v, "label", label, 13.5, if on { f.semi } else { f.regular }, if on { INK } else { SOFT })
+        say(f, mut v, "label", label, 13.5, if on { f.semi } else { f.regular }, if on { INK } else { SOFT })
     }
 }
 
@@ -158,33 +159,33 @@ priv fn draw_side(s: Pane, mut v: ui.View<Act>) {
         let fresh = v.style(ui.Style { bg: .Some(SHEEN), hover_bg: .Some(LIFT), pressed_bg: .Some(LINE), border_w: 1.0, border: .Some(LINE), radius: 9.0, animate: true })
         v.row("new", ui.Box { style: fresh, h: .Fixed { pt: 36.0 }, align: .Center, justify: .Center }) { mut v =>
             v.on_click(.Send { request: .Open { chat: .None } })
-            say(mut v, "label", "Chat baru", 14.0, f.semi, INK)
+            say(f, mut v, "label", t("Chat baru", "New chat"), 14.0, f.semi, INK)
         }
         v.scroll("places", ui.Box { h: .Fill, gap: 2.0 }) { mut v =>
             for i in 0..s.board.places.len() {
                 let p = s.board.places[i]
-                if i == 1 { say(mut v, "projects", "Proyek", 12.5, f.regular, SOFT) }
+                if i == 1 { say(f, mut v, "projects", t("Proyek", "Projects"), 12.5, f.regular, SOFT) }
                 let here = p.repo == s.board.repo
                 let style = row_style(mut v, here && open.is_empty())
                 v.row_ix(i, ui.Box { style, gap: 8.0, align: .Center }) { mut v =>
                     v.on_click(.Send { request: .Visit { repo: p.repo.clone() } })
-                    say(mut v, "name", if i == 0 { "Chat biasa" } else { short(repo_name(p.repo), 22) }, 13.5, if here { f.semi } else { f.regular }, INK)
+                    say(f, mut v, "name", if i == 0 { t("Chat biasa", "Plain chat") } else { short(repo_name(p.repo), 22) }, 13.5, if here { f.semi } else { f.regular }, INK)
                     v.space()
-                    if p.active > 0 { say(mut v, "active", "bekerja", 12.5, f.regular, GREEN) }
+                    if p.active > 0 { say(f, mut v, "active", t("bekerja", "working"), 12.5, f.regular, GREEN) }
                 }
                 if here { draw_chats(s, open, mut v) }
             }
-            v.row("add", ui.Box { w: .Hug }) { mut v => quiet(mut v, f, "project", "+ Tambah proyek", .Send { request: .AddProject }) }
+            v.row("add", ui.Box { w: .Hug }) { mut v => quiet(mut v, f, "project", t("+ Tambah proyek", "+ Add project"), .Send { request: .AddProject }) }
         }
-        say(mut v, "shared", "Dipakai semua agent", 12.5, f.regular, SOFT)
-        side_link(mut v, f, "memory", "Memori bersama", "${s.board.notes.len()}", s.tab == .Notes, .Panel { tab: .Notes })
-        side_link(mut v, f, "crew", "Model dan pemakaian", "", s.tab == .Crew, .Panel { tab: .Crew })
+        say(f, mut v, "shared", t("Dipakai semua agent", "Shared by all agents"), 12.5, f.regular, SOFT)
+        side_link(mut v, f, "memory", t("Memori bersama", "Shared memory"), "${s.board.notes.len()}", s.tab == .Notes, .Panel { tab: .Notes })
+        side_link(mut v, f, "crew", t("Model dan pemakaian", "Models and usage"), "", s.tab == .Crew, .Panel { tab: .Crew })
         side_link(mut v, f, "browser", "Browser", if s.attached is .Some(_) { "1" } else { "" }, s.tab == .Browser, .Panel { tab: .Browser })
         if !s.board.plain {
             let files = match s.board.detail { .Some(d) => match d.diff { .Some(x) => x.len(), .None => 0 }, .None => 0 }
-            side_link(mut v, f, "map", "Peta kode", "", s.map.open, .Map { on: !s.map.open })
-            side_link(mut v, f, "preview", "Pratinjau", "", s.tab == .Preview, .Panel { tab: .Preview })
-            side_link(mut v, f, "changes", "Perubahan", "$files", s.tab == .Changes, .Panel { tab: .Changes })
+            side_link(mut v, f, "map", t("Peta kode", "Code map"), "", s.map.open, .Map { on: !s.map.open })
+            side_link(mut v, f, "preview", t("Pratinjau", "Preview"), "", s.tab == .Preview, .Panel { tab: .Preview })
+            side_link(mut v, f, "changes", t("Perubahan", "Changes"), "$files", s.tab == .Changes, .Panel { tab: .Changes })
         }
     }
 }
@@ -197,15 +198,15 @@ priv fn draw_chats(s: Pane, open: str, mut v: ui.View<Act>) {
         for c in s.board.chats {
             let style = row_style(mut v, c.task == open)
             let clash = match s.board.fit { .Some(x) => !clashes_of(x, c.task).is_empty(), .None => false }
-            let at = if clash { "tak cocok" } else if c.active > 0 { "bekerja" } else { ago_text(s.now - c.at) }
+            let at = if clash { t("tak cocok", "clash") } else if c.active > 0 { t("bekerja", "working") } else { ago_text(s.now - c.at) }
             // Judulnya satu baris, jadi panjangnya mengikuti sisa tempat.
-            let room = 24 - std.num.min(12, at.len() + 2 * c.agents.len())
+            let room = 24 - std.num.min(12, in_lang(at, f.english).len() + 2 * c.agents.len())
             v.row(c.task, ui.Box { style, gap: 8.0, align: .Center }) { mut v =>
                 v.on_click(.Send { request: .Open { chat: .Some(c.task.clone()) } })
                 draw_dots(c.agents, mut v)
-                say_line(mut v, s.art, "title", short(c.title, room), 13.5, if c.task == open { f.semi } else { f.regular }, INK)
+                say_line(f, mut v, s.art, "title", short(c.title, room), 13.5, if c.task == open { f.semi } else { f.regular }, INK)
                 v.space()
-                say(mut v, "at", at, 12.5, f.regular, if clash { RED } else if c.active > 0 { GREEN } else { FAINT })
+                say(f, mut v, "at", at, 12.5, f.regular, if clash { RED } else if c.active > 0 { GREEN } else { FAINT })
             }
         }
     }
@@ -215,9 +216,9 @@ priv fn side_link(mut v: ui.View<Act>, f: Faces, key: str, label: str, count: st
     let style = row_style(mut v, on)
     v.row(key, ui.Box { style, align: .Center }) { mut v =>
         v.on_click(move act)
-        say(mut v, "label", label, 13.5, f.regular, INK)
+        say(f, mut v, "label", label, 13.5, f.regular, INK)
         v.space()
-        if !count.is_empty() { say(mut v, "count", count, 12.5, f.regular, FAINT) }
+        if !count.is_empty() { say(f, mut v, "count", count, 12.5, f.regular, FAINT) }
     }
 }
 
@@ -276,7 +277,7 @@ priv fn draw_talk(s: Pane, mut v: ui.View<Act>) {
                 let last = last_message(s.board)
                 let shown: Vec<Reply> = [ r.clone() for r in d.replies if s.older || r.turn.message == last ]
                 v.scroll("talk$last", ui.Box { h: .Fill, style: pad }) { mut v =>
-                    if shown.len() < d.replies.len() { v.row("older", ui.Box { justify: .Center }) { mut v => quiet(mut v, f, "show", "Tampilkan pesan sebelumnya", .Older) } }
+                    if shown.len() < d.replies.len() { v.row("older", ui.Box { justify: .Center }) { mut v => quiet(mut v, f, "show", t("Tampilkan pesan sebelumnya", "Show earlier messages"), .Older) } }
                     draw_replies(s, shown, true, mut v)
                 }
             } else {
@@ -286,7 +287,7 @@ priv fn draw_talk(s: Pane, mut v: ui.View<Act>) {
                         let pad = v.style(ui.Style { pad: ui.Insets.xy(12.0, 14.0) })
                         let mine: Vec<Reply> = [ r.clone() for r in d.replies if r.turn.agent == name ]
                         v.scroll(name, ui.Box { w: .Fill, h: .Fill, style: pad }) { mut v =>
-                            if mine.is_empty() { say_wrapped(mut v, "none", "${agent_label(name)} belum menjawab di chat ini.", 13.5, f.regular, FAINT) }
+                            if mine.is_empty() { say_wrapped(f, mut v, "none", t("${agent_label(name)} belum menjawab di chat ini.", "${agent_label(name)} has not answered in this chat yet."), 13.5, f.regular, FAINT) }
                             draw_replies(s, mine, false, mut v)
                         }
                     }
@@ -297,7 +298,7 @@ priv fn draw_talk(s: Pane, mut v: ui.View<Act>) {
             let note = v.style(ui.Style { bg: .Some(SOLID), border_w: 1.0, border: .Some(LINE), radius: 9.0, pad: ui.Insets.xy(12.0, 8.0), fade_enter: true })
             let wrap = v.style(ui.Style { pad: ui.Insets { left: 14.0, right: 14.0, bottom: 8.0 } })
             v.col("notice", ui.Box { style: wrap }) { mut v =>
-                v.row("box", ui.Box { style: note }) { mut v => say_wrapped(mut v, "text", s.board.notice, 13.5, f.regular, INK) }
+                v.row("box", ui.Box { style: note }) { mut v => say_wrapped(f, mut v, "text", s.board.notice, 13.5, f.regular, INK) }
             }
         }
         draw_composer(s, mut v)
@@ -307,16 +308,16 @@ priv fn draw_talk(s: Pane, mut v: ui.View<Act>) {
 /// Keadaan satu agent di proyek ini. Kliknya membuka pilihan modelnya.
 priv fn draw_member(s: Pane, name: str, mut v: ui.View<Act>) {
     let f = s.faces
-    let state = "Siap"
-    for c in s.board.crews { if agent_name(c.agent) == name && most_used(c) is .Some(used) { state = "Siap, sisa ${std.num.max(0, 100 - used)}%" } }
+    let state = t("Siap", "Ready")
+    for c in s.board.crews { if agent_name(c.agent) == name && most_used(c) is .Some(used) { state = t("Siap, sisa ${std.num.max(0, 100 - used)}%", "Ready, ${std.num.max(0, 100 - used)}% left") } }
     let busy = false
-    for t in s.board.pending {
-        if t.agent != name { continue }
-        if t.status == "berjalan" {
-            state = if tight(s) { span_text(s.now - t.started_at) } else { "Bekerja ${span_text(s.now - t.started_at)}" }
+    for turn in s.board.pending {
+        if turn.agent != name { continue }
+        if turn.status == "berjalan" {
+            state = if tight(s) { span_text(s.now - turn.started_at) } else { t("Bekerja ${span_text(s.now - turn.started_at)}", "Working ${span_text(s.now - turn.started_at)}") }
             busy = true
         } else if !busy {
-            state = "Menunggu giliran"
+            state = t("Menunggu giliran", "Waiting its turn")
         }
     }
     let style = v.style(ui.Style { bg: .Some(SHEEN), hover_bg: .Some(LIFT), pressed_bg: .Some(LINE), radius: 10.0, pad: ui.Insets.xy(8.0, 5.0), animate: true })
@@ -324,8 +325,8 @@ priv fn draw_member(s: Pane, name: str, mut v: ui.View<Act>) {
         if parse_agent(name) is .Some(a) { v.on_click(.Models { agent: a }) }
         avatar(mut v, f, "face", name, busy, s.step)
         v.col("words", ui.Box { w: .Fill }) { mut v =>
-            say(mut v, "name", if tight(s) { short_label(name) } else { agent_label(name) }, 14.0, f.semi, INK)
-            say(mut v, "state", state, 12.5, f.regular, SOFT)
+            say(f, mut v, "name", if tight(s) { short_label(name) } else { agent_label(name) }, 14.0, f.semi, INK)
+            say(f, mut v, "state", state, 12.5, f.regular, SOFT)
         }
     }
 }
@@ -339,19 +340,19 @@ priv fn short_label(agent: str) -> str { match agent { "claude" => "Claude", "ag
 priv fn draw_welcome(s: Pane, mut v: ui.View<Act>) {
     let f = s.faces
     v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
-        say(mut v, "title", if s.board.plain { "Mau ngobrol apa?" } else { "Apa yang mau dikerjakan?" }, 24.0, f.semi, INK)
-        say(mut v, "l1", "Tulis tujuanmu di bawah. Sebut beberapa agent dengan @", 14.0, f.regular, SOFT)
-        say(mut v, "l2", "supaya mereka bergiliran di chat yang sama.", 14.0, f.regular, SOFT)
+        say(f, mut v, "title", if s.board.plain { t("Mau ngobrol apa?", "What is on your mind?") } else { t("Apa yang mau dikerjakan?", "What should we work on?") }, 24.0, f.semi, INK)
+        say(f, mut v, "l1", t("Tulis tujuanmu di bawah. Sebut beberapa agent dengan @", "Write your goal below. Mention agents with @"), 14.0, f.regular, SOFT)
+        say(f, mut v, "l2", t("supaya mereka bergiliran di chat yang sama.", "and they take turns in the same chat."), 14.0, f.regular, SOFT)
         if s.board.plain {
-            say(mut v, "l3", "Di chat biasa, agent hanya menjawab dan tidak mengubah berkas.", 14.0, f.regular, SOFT)
+            say(f, mut v, "l3", t("Di chat biasa, agent hanya menjawab dan tidak mengubah berkas.", "In a plain chat, agents only answer and change no files."), 14.0, f.regular, SOFT)
             return
         }
         v.spacer("gap", .Fixed { pt: 1.0 }, .Fixed { pt: 8.0 })
-        for i in 0..TEMPLATES.len() {
+        for i in 0..TEMPLATE_COUNT {
             let style = v.style(ui.Style { bg: .Some(SHEEN), hover_bg: .Some(LIFT), pressed_bg: .Some(LINE), radius: 9.0, pad: ui.Insets.xy(14.0, 9.0), animate: true })
             v.row_ix(i, ui.Box { style, w: .Fixed { pt: 460.0 } }) { mut v =>
-                v.on_click(.Put { text: TEMPLATES[i].1 })
-                say(mut v, "label", TEMPLATES[i].0, 14.0, f.regular, INK)
+                v.on_click(.Put { text: templates(f.english)[i].1.clone() })
+                say(f, mut v, "label", templates(f.english)[i].0, 14.0, f.regular, INK)
             }
         }
     }
@@ -360,7 +361,7 @@ priv fn draw_welcome(s: Pane, mut v: ui.View<Act>) {
 priv fn draw_replies(s: Pane, replies: Vec<Reply>, asked: bool, mut v: ui.View<Act>) {
     let message: i64 = 0
     for r in replies {
-        if asked && r.turn.message != message { draw_message(s, "me${r.turn.id}", "me", "Kamu", clock_text(r.turn.started_at, s.zone), r.turn.prompt, mut v) }
+        if asked && r.turn.message != message { draw_message(s, "me${r.turn.id}", "me", t("Kamu", "You"), clock_text(r.turn.started_at, s.zone), r.turn.prompt, mut v) }
         message = r.turn.message
         draw_reply(s, r, mut v)
     }
@@ -373,15 +374,16 @@ priv fn draw_message(s: Pane, key: str, who: str, name: str, at: str, text: str,
         let pad = v.style(ui.Style { pad: ui.Insets { top: 5.0, bottom: 18.0 } })
         v.col("body", ui.Box { w: .Fill, gap: 3.0, style: pad }) { mut v =>
             head_line(s, name, at, mut v)
-            say_full(mut v, s.art, "text", text, 14.5, s.faces.regular, INK, talk_width(s, mut v))
+            let wide = talk_width(s, mut v)
+            say_full(s.faces, mut v, s.art, "text", text, 14.5, s.faces.regular, INK, wide)
         }
     }
 }
 
 priv fn head_line(s: Pane, name: str, at: str, mut v: ui.View<Act>) {
     v.row("who", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
-        say(mut v, "name", name, 14.5, s.faces.semi, INK)
-        say(mut v, "at", at, 12.5, s.faces.regular, FAINT)
+        say(s.faces, mut v, "name", name, 14.5, s.faces.semi, INK)
+        say(s.faces, mut v, "at", at, 12.5, s.faces.regular, FAINT)
     }
 }
 
@@ -417,32 +419,39 @@ priv fn draw_reply(s: Pane, r: Reply, mut v: ui.View<Act>) {
         let pad = v.style(ui.Style { pad: ui.Insets { top: 5.0, bottom: 18.0 }, fade_enter: true })
         v.col("body", ui.Box { w: .Fill, gap: 6.0, style: pad }) { mut v =>
             let state = match r.turn.status {
-                "berjalan" => "bekerja ${span_text(s.now - r.turn.started_at)}",
-                "menunggu" => "menunggu giliran",
+                "berjalan" => t("bekerja ${span_text(s.now - r.turn.started_at)}", "working ${span_text(s.now - r.turn.started_at)}"),
+                "menunggu" => t("menunggu giliran", "waiting its turn"),
                 "selesai" => clock_text(r.turn.ended_at ?? r.turn.started_at, s.zone),
-                _ => "${r.turn.status}, ${clock_text(r.turn.ended_at ?? r.turn.started_at, s.zone)}",
+                _ => "${status_word(r.turn.status)}, ${clock_text(r.turn.ended_at ?? r.turn.started_at, s.zone)}",
             }
             let model = ""
             for c in s.board.crews { if agent_name(c.agent) == r.turn.agent { for m in c.models { if m.id == r.turn.model { model = m.label.clone() } } } }
             head_line(s, agent_label(r.turn.agent), if model.is_empty() { state } else { "$model, $state" }, mut v)
             let steps = steps_of(s.board, r.turn.id)
-            for i in 0..steps.len() { say_full(mut v, s.art, "step$i", steps[i], 13.5, f.regular, if i + 1 == steps.len() { INK } else { FAINT }, talk_width(s, mut v)) }
+            for i in 0..steps.len() {
+                let wide = talk_width(s, mut v)
+                say_full(f, mut v, s.art, "step$i", steps[i], 13.5, f.regular, if i + 1 == steps.len() { INK } else { FAINT }, wide)
+            }
             if r.text.is_empty() && steps.is_empty() {
                 let empty = match r.turn.status {
-                    "berjalan" => if r.turn.agent == "agy" { "Sedang mengerjakan. Jawabannya muncul setelah selesai." } else { "Sedang mulai." },
-                    "menunggu" => "Mulai setelah agent sebelumnya selesai.",
-                    x if x == LOST => "Crossmatch berhenti sebelum agent selesai. Perubahan yang sempat ditulis masih ada di chat ini.",
-                    _ => "Tidak ada jawaban.",
+                    "berjalan" => if r.turn.agent == "agy" { t("Sedang mengerjakan. Jawabannya muncul setelah selesai.", "Working on it. The answer appears when it is done.") } else { t("Sedang mulai.", "Starting.") },
+                    "menunggu" => t("Mulai setelah agent sebelumnya selesai.", "Starts when the previous agent is done."),
+                    x if x == LOST => t("Crossmatch berhenti sebelum agent selesai. Perubahan yang sempat ditulis masih ada di chat ini.", "Crossmatch stopped before the agent was done. Changes it had written are still in this chat."),
+                    _ => t("Tidak ada jawaban.", "No answer."),
                 }
-                say_wrapped(mut v, "empty", empty, 14.0, f.regular, FAINT)
+                say_wrapped(f, mut v, "empty", empty, 14.0, f.regular, FAINT)
             }
             let parts = blocks(r.text)
             for i in 0..parts.len() {
                 if parts[i].code {
                     let box = v.style(ui.Style { bg: .Some(WELL), border_w: 1.0, border: .Some(LINE), radius: 10.0, pad: ui.Insets.xy(12.0, 9.0) })
-                    v.col_ix(i, ui.Box { style: box }) { mut v => say_full(mut v, s.art, "code", parts[i].text, 13.0, f.mono, INK, talk_width(s, mut v) - 24.0) }
+                    v.col_ix(i, ui.Box { style: box }) { mut v =>
+                        let wide = talk_width(s, mut v) - 24.0
+                        say_full(f, mut v, s.art, "code", parts[i].text, 13.0, f.mono, INK, wide)
+                    }
                 } else {
-                    say_full(mut v, s.art, "p$i", parts[i].text, 14.5, f.regular, INK, talk_width(s, mut v))
+                    let wide = talk_width(s, mut v)
+                    say_full(f, mut v, s.art, "p$i", parts[i].text, 14.5, f.regular, INK, wide)
                 }
             }
             if !r.touched.is_empty() { draw_touched(s, r, mut v) }
@@ -450,8 +459,8 @@ priv fn draw_reply(s: Pane, r: Reply, mut v: ui.View<Act>) {
             let again = retry(s.board, r)
             if !r.text.is_empty() || again is .Some(_) {
                 v.row("tools", ui.Box { w: .Hug, gap: 4.0 }) { mut v =>
-                    if !r.text.is_empty() { quiet(mut v, f, "copy", "Salin", .CopyText { text: r.text.clone() }) }
-                    if again is .Some(request) { quiet(mut v, f, "again", "Coba lagi", .Send { request }) }
+                    if !r.text.is_empty() { quiet(mut v, f, "copy", t("Salin", "Copy"), .CopyText { text: r.text.clone() }) }
+                    if again is .Some(request) { quiet(mut v, f, "again", t("Coba lagi", "Try again"), .Send { request }) }
                 }
             }
         }
@@ -465,12 +474,12 @@ priv fn draw_touched(s: Pane, r: Reply, mut v: ui.View<Act>) {
         for i in 0..std.num.min(r.touched.len(), 8) {
             let t = r.touched[i]
             v.row_ix(i, ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-                say_wrapped(mut v, "path", t.path, 13.0, s.faces.mono, INK)
-                say(mut v, "added", "+${t.added}", 13.0, s.faces.regular, GREEN)
-                say(mut v, "removed", "-${t.removed}", 13.0, s.faces.regular, RED)
+                say_wrapped(s.faces, mut v, "path", t.path, 13.0, s.faces.mono, INK)
+                say(s.faces, mut v, "added", "+${t.added}", 13.0, s.faces.regular, GREEN)
+                say(s.faces, mut v, "removed", "-${t.removed}", 13.0, s.faces.regular, RED)
             }
         }
-        if r.touched.len() > 8 { say(mut v, "more", "${r.touched.len() - 8} berkas lagi", 13.0, s.faces.regular, FAINT) }
+        if r.touched.len() > 8 { say(s.faces, mut v, "more", t("${r.touched.len() - 8} berkas lagi", "${r.touched.len() - 8} more files"), 13.0, s.faces.regular, FAINT) }
     }
 }
 
@@ -480,16 +489,17 @@ priv fn draw_proposal(s: Pane, r: Reply, i: u64, mut v: ui.View<Act>) {
     let box = v.style(ui.Style { bg: .Some(WELL), border_w: 1.0, border: .Some(LINE), radius: 10.0, pad: ui.Insets.xy(12.0, 9.0) })
     v.row("note$i", ui.Box { style: box, align: .Center, gap: 10.0 }) { mut v =>
         v.col("words", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-            say(mut v, "label", "Usulan untuk memori bersama", 12.5, f.regular, SOFT)
+            say(f, mut v, "label", t("Usulan untuk memori bersama", "Suggested for shared memory"), 12.5, f.regular, SOFT)
             // Sisanya untuk tombol di kanan.
-            say_full(mut v, s.art, "text", p.text, 14.0, f.regular, INK, talk_width(s, mut v) - 220.0)
+            let wide = talk_width(s, mut v) - 220.0
+            say_full(f, mut v, s.art, "text", p.text, 14.0, f.regular, INK, wide)
         }
         match p.kept {
             .None => {
-                button(mut v, f, "keep", "Simpan", false, .Send { request: .Decide { id: r.turn.id, text: p.text.clone(), kept: true } })
-                quiet(mut v, f, "skip", "Abaikan", .Send { request: .Decide { id: r.turn.id, text: p.text.clone(), kept: false } })
+                button(mut v, f, "keep", t("Simpan", "Save"), false, .Send { request: .Decide { id: r.turn.id, text: p.text.clone(), kept: true } })
+                quiet(mut v, f, "skip", t("Abaikan", "Ignore"), .Send { request: .Decide { id: r.turn.id, text: p.text.clone(), kept: false } })
             }
-            .Some(kept) => say(mut v, "done", if kept { "Tersimpan" } else { "Diabaikan" }, 13.0, f.semi, if kept { GREEN } else { FAINT }),
+            .Some(kept) => say(f, mut v, "done", if kept { t("Tersimpan", "Saved") } else { t("Diabaikan", "Ignored") }, 13.0, f.semi, if kept { GREEN } else { FAINT }),
         }
     }
 }
@@ -547,40 +557,40 @@ priv fn draw_composer(s: Pane, mut v: ui.View<Act>) {
     if menu != .Closed && s.query is .None { draw_menu(s, menu, mut v) }
     v.col("composer", ui.Box { style: outer }) { mut v =>
         v.col("box", ui.Box { style: box, gap: 6.0 }) { mut v =>
-            if s.casting is .Some(c) { say(mut v, "casting", "Persona ${agent_label(agent_name(c.agent))} di ${if c.repo == s.board.repo && s.board.plain { "chat biasa" } else { repo_name(c.repo) }}", 13.0, f.semi, INK) }
+            if s.casting is .Some(c) { say(f, mut v, "casting", "${t("Persona ${agent_label(agent_name(c.agent))} di", "${agent_label(agent_name(c.agent))} persona in")} ${if c.repo == s.board.repo && s.board.plain { t("chat biasa", "plain chats") } else { repo_name(c.repo) }}", 13.0, f.semi, INK) }
             // Tinggi mengikuti isi sampai tujuh baris.
             let rows = std.num.min(7, std.num.max(2, text.lines().len() + text.len() / 90 + 1))
             v.stack("field", ui.Box { h: .Fixed { pt: 8.0 + 21.0 * rows.to_f32() } }) { mut v =>
-                v.platform_field_with_hint("input", if s.casting is .Some(_) { "Persona" } else { "Pesan" }, if s.casting is .Some(_) { "Tulis atau tempel peran untuk agent ini. Kosongkan untuk menghapusnya" } else { "Tulis tujuanmu. Ketik @ untuk memilih agent, / untuk contoh perintah" }, text, draft_selection(s.draft), s.draft.doc.rev(), true, ui.FieldSpec { w: .Fill, h: .Fill, font: .Some(ui.Font.sized(15.0, f.regular)), style: field, follow_caret: true })
+                v.platform_field_with_hint("input", if s.casting is .Some(_) { "Persona" } else { tr(f, "Pesan", "Message") }, if s.casting is .Some(_) { tr(f, "Tulis atau tempel peran untuk agent ini. Kosongkan untuk menghapusnya", "Write or paste a role for this agent. Leave it empty to delete it") } else { tr(f, "Tulis tujuanmu. Ketik @ untuk memilih agent, / untuk contoh perintah", "Write your goal. Type @ to pick an agent, / for example commands") }, text, draft_selection(s.draft), s.draft.doc.rev(), true, ui.FieldSpec { w: .Fill, h: .Fill, font: .Some(ui.Font.sized(15.0, f.regular)), style: field, follow_caret: true })
                 v.on_input { move e => typed(move e) }
             }
             if s.casting is .Some(_) {
                 v.row("cast", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
                     let long = text.trim().len() > MAX_PERSONA
-                    say_wrapped(mut v, "about", if long { "Terlalu panjang, paling banyak sekitar $MAX_PERSONA huruf" } else { "Hanya dikirim ke agent ini. Shift+Enter untuk baris baru" }, 13.0, f.regular, if long { RED } else { SOFT })
-                    quiet(mut v, f, "cancel", "Batal", .Escape)
-                    button(mut v, f, "save", "Simpan persona", true, .Submit)
+                    say_wrapped(f, mut v, "about", if long { t("Terlalu panjang, paling banyak sekitar $MAX_PERSONA huruf", "Too long, about $MAX_PERSONA characters at most") } else { t("Hanya dikirim ke agent ini. Shift+Enter untuk baris baru", "Only sent to this agent. Shift+Enter for a new line") }, 13.0, f.regular, if long { RED } else { SOFT })
+                    quiet(mut v, f, "cancel", t("Batal", "Cancel"), .Escape)
+                    button(mut v, f, "save", t("Simpan persona", "Save persona"), true, .Submit)
                 }
                 return
             }
             if s.attached is .Some(a) {
                 v.row("page", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                    say_wrapped(mut v, "title", "Ikut dikirim: ${a.page.title}", 13.0, f.regular, SOFT)
-                    quiet(mut v, f, "drop", "Lepas", .DropPage)
+                    say_wrapped(f, mut v, "title", t("Ikut dikirim: ${a.page.title}", "Will be sent: ${a.page.title}"), 13.0, f.regular, SOFT)
+                    quiet(mut v, f, "drop", t("Lepas", "Remove"), .DropPage)
                 }
             }
             v.row("bar", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
                 if !tight(s) { quiet(mut v, f, "agent", "@ Agent", .Put { text: if text.is_empty() || text.ends_with(" ") || text.ends_with("\n") { "@" } else { " @" } }) }
-                if text.is_empty() { quiet(mut v, f, "all", "@ Semua", .Put { text: "@semua " }) }
-                if text.is_empty() && !tight(s) { quiet(mut v, f, "slash", "/ Perintah", .Put { text: "/" }) }
+                if text.is_empty() { quiet(mut v, f, "all", t("@ Semua", "@ All"), .Put { text: tr(f, "@semua ", "@all ") }) }
+                if text.is_empty() && !tight(s) { quiet(mut v, f, "slash", t("/ Perintah", "/ Commands"), .Put { text: "/" }) }
                 v.space()
                 let names = [ agent_label(agent_name(a)) for a in targets(s) ]
-                say(mut v, "to", if names.len() == AGENTS.len() { "Ke semua agent" } else { "Ke ${std.text.join(names, ", lalu ")}" }, 13.0, f.regular, SOFT)
+                say(f, mut v, "to", if names.len() == AGENTS.len() { t("Ke semua agent", "To all agents") } else { t("Ke ${std.text.join(names, ", lalu ")}", "To ${std.text.join(names, ", then ")}") }, 13.0, f.regular, SOFT)
                 v.spacer("gap", .Fixed { pt: 6.0 }, .Fixed { pt: 1.0 })
                 if s.board.detail is .Some(d) && s.board.pending.any({ t => t.task == d.task }) {
-                    button(mut v, f, "stop", "Hentikan", false, .Send { request: .Stop { chat: .Some(d.task.clone()) } })
+                    button(mut v, f, "stop", t("Hentikan", "Stop"), false, .Send { request: .Stop { chat: .Some(d.task.clone()) } })
                 }
-                button(mut v, f, "send", "Kirim", true, .Submit)
+                button(mut v, f, "send", t("Kirim", "Send"), true, .Submit)
             }
         }
     }
@@ -629,13 +639,13 @@ priv fn draw_menu(s: Pane, menu: Menu, mut v: ui.View<Act>) {
     if menu == .Agents && agents.is_empty() { return }
     v.col("menu", ui.Box { style: wrap }) { mut v =>
         v.col("box", ui.Box { style: box, w: .Fixed { pt: 340.0 }, gap: 2.0 }) { mut v =>
-            let count = if menu == .Agents { agents.len() } else { TEMPLATES.len() }
+            let count = if menu == .Agents { agents.len() } else { TEMPLATE_COUNT }
             for i in 0..count {
                 let style = row_style(mut v, i == 0)
                 v.row_ix(i, ui.Box { style, gap: 8.0, align: .Center }) { mut v =>
                     v.on_click(.Pick { index: i })
                     if menu == .Agents { avatar(mut v, f, "face", agent_name(agents[i]), false, 0) }
-                    say(mut v, "label", if menu == .Agents { agent_label(agent_name(agents[i])) } else { TEMPLATES[i].0 }, 14.0, f.regular, INK)
+                    say(f, mut v, "label", if menu == .Agents { agent_label(agent_name(agents[i])) } else { templates(f.english)[i].0.clone() }, 14.0, f.regular, INK)
                 }
             }
         }
@@ -653,13 +663,13 @@ priv fn draw_dock(s: Pane, mut v: ui.View<Act>) {
         v.spring_size()
         v.row("tabs", ui.Box { style: tabs, gap: 4.0 }) { mut v =>
             if !s.board.plain {
-                segment(mut v, f, "t1", "Perubahan", tab == .Changes, .Panel { tab: .Changes })
-                segment(mut v, f, "t4", "Kecocokan", tab == .Fits, .Panel { tab: .Fits })
+                segment(mut v, f, "t1", t("Perubahan", "Changes"), tab == .Changes, .Panel { tab: .Changes })
+                segment(mut v, f, "t4", t("Kecocokan", "Fit"), tab == .Fits, .Panel { tab: .Fits })
             }
-            segment(mut v, f, "t2", "Memori", tab == .Notes, .Panel { tab: .Notes })
-            segment(mut v, f, "t3", "Agent", tab == .Crew, .Panel { tab: .Crew })
+            segment(mut v, f, "t2", t("Memori", "Memory"), tab == .Notes, .Panel { tab: .Notes })
+            segment(mut v, f, "t3", t("Agent", "Agents"), tab == .Crew, .Panel { tab: .Crew })
             // Di panel yang sempit, tempatnya tidak cukup; pintunya ada di panel kiri.
-            if tab == .Preview { segment(mut v, f, "t5", "Pratinjau", true, .Panel { tab: .Preview }) }
+            if tab == .Preview { segment(mut v, f, "t5", t("Pratinjau", "Preview"), true, .Panel { tab: .Preview }) }
             if tab == .Browser { segment(mut v, f, "t6", "Browser", true, .Panel { tab: .Browser }) }
         }
         v.rect("line", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
@@ -678,14 +688,14 @@ priv fn draw_changes(s: Pane, mut v: ui.View<Act>) {
     let f = s.faces
     let pad = v.style(ui.Style { pad: ui.Insets.all(12.0) })
     let empty = match s.board.detail {
-        .None => "Buka atau mulai chat untuk melihat perubahannya.",
+        .None => t("Buka atau mulai chat untuk melihat perubahannya.", "Open or start a chat to see its changes."),
         .Some(d) => match d.diff {
-            .None => "Folder kerja chat ini sudah dihapus. Kirim pesan baru untuk membuatnya lagi.",
-            .Some(files) => if files.is_empty() { "Belum ada perubahan yang perlu digabung." } else { "" },
+            .None => t("Folder kerja chat ini sudah dihapus. Kirim pesan baru untuk membuatnya lagi.", "This chat's working folder was deleted. Send a message to create it again."),
+            .Some(files) => if files.is_empty() { t("Belum ada perubahan yang perlu digabung.", "Nothing to merge yet.") } else { "" },
         },
     }
     if !empty.is_empty() {
-        v.col("empty", ui.Box { h: .Fill, style: pad }) { mut v => say_wrapped(mut v, "text", empty, 14.0, f.regular, SOFT) }
+        v.col("empty", ui.Box { h: .Fill, style: pad }) { mut v => say_wrapped(f, mut v, "text", empty, 14.0, f.regular, SOFT) }
         return
     }
     let .Some(d) = s.board.detail else { return }
@@ -697,13 +707,13 @@ priv fn draw_changes(s: Pane, mut v: ui.View<Act>) {
             if x.leaning.contains(d.task) {
                 let box = v.style(ui.Style { bg: .Some(WELL), border_w: 1.0, border: .Some(LINE), radius: 11.0, pad: ui.Insets.all(12.0) })
                 v.col("order", ui.Box { style: box, gap: 6.0 }) { mut v =>
-                    say_wrapped(mut v, "title", "Gabungkan chat lain dulu", 14.0, f.semi, INK)
-                    say_wrapped(mut v, "why", "Perubahan di sini baru lolos pemeriksaan bersama perubahan dari ${std.text.join([ chat_title(s, t) for t in x.tasks if !x.leaning.contains(t) ], ", ")}.", 13.0, f.regular, SOFT)
+                    say_wrapped(f, mut v, "title", t("Gabungkan chat lain dulu", "Merge another chat first"), 14.0, f.semi, INK)
+                    say_wrapped(f, mut v, "why", "${t("Perubahan di sini baru lolos pemeriksaan bersama perubahan dari", "The changes here only pass the check together with the changes from")} ${std.text.join([ chat_title(s, k) for k in x.tasks if !x.leaning.contains(k) ], ", ")}.", 13.0, f.regular, SOFT)
                 }
             }
         }
         for i in 0..files.len() { draw_file(s, d, files[i], i, mut v) }
-        if d.hidden > 0 { say_wrapped(mut v, "hidden", "${d.hidden} baris lagi tidak ditampilkan. Gabungkan lewat terminal: crossmatch merge ${d.task}", 13.5, f.regular, RED) }
+        if d.hidden > 0 { say_wrapped(f, mut v, "hidden", t("${d.hidden} baris lagi tidak ditampilkan. Gabungkan lewat terminal: crossmatch merge ${d.task}", "${d.hidden} more lines are not shown. Merge from a terminal: crossmatch merge ${d.task}"), 13.5, f.regular, RED) }
     }
     draw_actions(s, d, files.len(), mut v)
 }
@@ -719,9 +729,9 @@ priv fn draw_file(s: Pane, d: Detail, file: FileDiff, i: u64, mut v: ui.View<Act
         v.col("box", ui.Box { style: box }) { mut v =>
             v.row("head", ui.Box { style: head, gap: 8.0, align: .Center }) { mut v =>
                 if !owner.is_empty() { draw_dots([owner], mut v) }
-                say_wrapped(mut v, "path", file.path, 13.0, f.mono, INK)
-                say(mut v, "added", "+${file.added}", 13.0, f.semi, GREEN)
-                say(mut v, "removed", "-${file.removed}", 13.0, f.semi, RED)
+                say_wrapped(f, mut v, "path", file.path, 13.0, f.mono, INK)
+                say(f, mut v, "added", "+${file.added}", 13.0, f.semi, GREEN)
+                say(f, mut v, "removed", "-${file.removed}", 13.0, f.semi, RED)
             }
             let number = v.style(ui.Style { font: ui.Font.aligned(12.0, f.mono, .Right), color: .Some(FAINT) })
             let code = ink(mut v, 12.5, f.mono, INK)
@@ -738,7 +748,7 @@ priv fn draw_file(s: Pane, d: Detail, file: FileDiff, i: u64, mut v: ui.View<Act
                 let at = if l.new > 0 { l.new } else { l.old }
                 v.row_ix(n, ui.Box { style, gap: 8.0 }) { mut v =>
                     v.text_box("n", if at > 0 { "$at" } else { "" }, .Fixed { pt: 34.0 }, .Hug, number)
-                    if l.text.is_ascii() { v.text_box("c", if plain { l.text.clone() } else { "$sign ${l.text}" }, .Fill, .Hug, if plain { note } else { code }) } else { say_full(mut v, s.art, "c", if plain { l.text.clone() } else { "$sign ${l.text}" }, if plain { 12.0 } else { 12.5 }, f.mono, if plain { FAINT } else { INK }, dock_width(s) - 84.0) }
+                    if l.text.is_ascii() { v.text_box("c", if plain { l.text.clone() } else { "$sign ${l.text}" }, .Fill, .Hug, if plain { note } else { code }) } else { say_full(f, mut v, s.art, "c", if plain { l.text.clone() } else { "$sign ${l.text}" }, if plain { 12.0 } else { 12.5 }, f.mono, if plain { FAINT } else { INK }, dock_width(s) - 84.0) }
                 }
             }
         }
@@ -752,10 +762,10 @@ priv fn draw_clash(s: Pane, c: Clash, i: u64, mut v: ui.View<Act>) {
     let other = chat_title(s, c.other)
     let command = match s.board.fit { .Some(x) => x.command.clone(), .None => "" }
     v.col("clash$i", ui.Box { style: box, gap: 8.0 }) { mut v =>
-        say_wrapped(mut v, "title", "Tidak cocok dengan $other", 14.0, f.semi, INK)
-        say_wrapped(mut v, "why", if c.files.is_empty() { "Masing-masing lolos, tetapi gabungannya ditolak $command." } else { "Keduanya mengubah baris yang sama di ${std.text.join(c.files, ", ")}." }, 13.0, f.regular, SOFT)
-        if !c.detail.is_empty() { say_wrapped(mut v, "detail", clip_middle(c.detail, 700), 12.5, f.mono, RED) }
-        v.row("act", ui.Box {}) { mut v => button(mut v, f, "fix", "Minta disesuaikan", false, .Put { text: "Sesuaikan perubahan di sini supaya cocok dengan $other." }) }
+        say_wrapped(f, mut v, "title", t("Tidak cocok dengan $other", "Does not fit with $other"), 14.0, f.semi, INK)
+        say_wrapped(f, mut v, "why", if c.files.is_empty() { t("Masing-masing lolos, tetapi gabungannya ditolak $command.", "Each passes, but $command rejects the combination.") } else { "${t("Keduanya mengubah baris yang sama di", "Both change the same lines in")} ${std.text.join(c.files, ", ")}." }, 13.0, f.regular, SOFT)
+        if !c.detail.is_empty() { say_wrapped(f, mut v, "detail", clip_middle(c.detail, 700), 12.5, f.mono, RED) }
+        v.row("act", ui.Box {}) { mut v => button(mut v, f, "fix", t("Minta disesuaikan", "Ask to adapt"), false, .Put { text: in_lang(t("Sesuaikan perubahan di sini supaya cocok dengan $other.", "Adapt the changes here so they fit with $other."), f.english) }) }
     }
 }
 
@@ -769,11 +779,11 @@ pub fn chat_title(s: Pane, task: str) -> str {
 /// Hasil pemeriksaan kecocokan dalam satu kalimat; kosong jika belum ada yang bisa dibandingkan.
 pub fn fit_text(fit: Option<Fit>, zone: i64) -> str {
     let .Some(x) = fit else { return "" }
-    if !x.clashes.is_empty() { return "${x.clashes.len()} ketidakcocokan antar chat" }
-    if !x.problem.is_empty() { return "Kecocokan belum bisa diperiksa" }
+    if !x.clashes.is_empty() { return t("${x.clashes.len()} ketidakcocokan antar chat", "${x.clashes.len()} clashes between chats") }
+    if !x.problem.is_empty() { return t("Kecocokan belum bisa diperiksa", "Fit cannot be checked yet") }
     if x.tasks.len() < 2 { return "" }
-    if !x.unfinished.is_empty() { return "${x.unfinished.len()} chat belum lolos pemeriksaan" }
-    "${x.tasks.len()} chat cocok${if x.command.is_empty() { " (hanya baris)" } else { "" }}, ${clock_text(x.at, zone)}"
+    if !x.unfinished.is_empty() { return t("${x.unfinished.len()} chat belum lolos pemeriksaan", "${x.unfinished.len()} chats do not pass the check yet") }
+    "${t("${x.tasks.len()} chat cocok", "${x.tasks.len()} chats fit")}${if x.command.is_empty() { t(" (hanya baris)", " (lines only)") } else { "" }}, ${clock_text(x.at, zone)}"
 }
 
 /// Tombol di bawah perubahan. "Gabungkan" ada di kiri, bukan di tempat tombol "Tinjau", supaya klik
@@ -786,12 +796,12 @@ priv fn draw_actions(s: Pane, d: Detail, files: u64, mut v: ui.View<Act>) {
     v.rect("rule", ui.Box { h: .Fixed { pt: 1.0 }, style: line })
     v.row("actions", ui.Box { style: pad, gap: 10.0, align: .Center }) { mut v =>
         if d.review is .Some(r) {
-            if d.hidden == 0 { button(mut v, f, "merge", "Gabungkan ke ${r.target}", true, .Send { request: .Merge { commit: r.commit.clone() } }) }
-            say_wrapped(mut v, "about", if d.hidden == 0 { "Persis yang tampil di atas" } else { "Terlalu panjang untuk disetujui di sini" }, 13.0, f.regular, SOFT)
-            button(mut v, f, "back", "Belum", false, .Send { request: .Unreview })
+            if d.hidden == 0 { button(mut v, f, "merge", t("Gabungkan ke ${r.target}", "Merge into ${r.target}"), true, .Send { request: .Merge { commit: r.commit.clone() } }) }
+            say_wrapped(f, mut v, "about", if d.hidden == 0 { t("Persis yang tampil di atas", "Exactly what is shown above") } else { t("Terlalu panjang untuk disetujui di sini", "Too long to approve here") }, 13.0, f.regular, SOFT)
+            button(mut v, f, "back", t("Belum", "Not yet"), false, .Send { request: .Unreview })
         } else {
-            say_wrapped(mut v, "about", if busy { "Bisa ditinjau setelah agent selesai" } else { "$files berkas berubah" }, 13.0, f.regular, SOFT)
-            if !busy { button(mut v, f, "prepare", "Tinjau untuk digabung", true, .Send { request: .Prepare { task: d.task.clone() } }) }
+            say_wrapped(f, mut v, "about", if busy { t("Bisa ditinjau setelah agent selesai", "Can be reviewed when the agents are done") } else { t("$files berkas berubah", "$files files changed") }, 13.0, f.regular, SOFT)
+            if !busy { button(mut v, f, "prepare", t("Tinjau untuk digabung", "Review to merge"), true, .Send { request: .Prepare { task: d.task.clone() } }) }
         }
     }
 }
@@ -805,34 +815,34 @@ priv fn draw_fits(s: Pane, mut v: ui.View<Act>) {
     let text = s.checking.clone() ?? s.board.check.clone()
     let field = v.style(ui.Style { font: ui.Font.sized(13.0, f.mono), color: .Some(if text.is_empty() { FAINT } else { INK }), caret_ink: .Some(INK), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()) })
     v.scroll("fits", ui.Box { h: .Fill, gap: 10.0, style: pad }) { mut v =>
-        say_wrapped(mut v, "lead", "Perubahan semua chat digabung di salinan terpisah lalu diperiksa, sebelum kamu menggabungkannya. Branch dan folder kerjamu tidak disentuh.", 13.5, f.regular, SOFT)
+        say_wrapped(f, mut v, "lead", t("Perubahan semua chat digabung di salinan terpisah lalu diperiksa, sebelum kamu menggabungkannya. Branch dan folder kerjamu tidak disentuh.", "The changes of all chats are merged in a separate copy and checked before you merge them. Your branch and working folder are not touched."), 13.5, f.regular, SOFT)
         v.col("command", ui.Box { style: box, gap: 8.0 }) { mut v =>
-            say(mut v, "title", "Perintah pemeriksaan", 14.0, f.semi, INK)
+            say(f, mut v, "title", t("Perintah pemeriksaan", "Check command"), 14.0, f.semi, INK)
             v.row("edge", ui.Box { style: edge }) { mut v =>
-                v.field("field", "Contoh: cargo check", text, ui.FieldSpec { style: field, font: .Some(ui.Font.sized(13.0, f.mono)) }) { move x => .CheckText { text: x } }
+                v.field("field", tr(f, "Contoh: cargo check", "Example: cargo check"), text, ui.FieldSpec { style: field, font: .Some(ui.Font.sized(13.0, f.mono)) }) { move x => .CheckText { text: x } }
                 v.on_key(ui.KeyIn.Enter, ui.Mods {}, .SaveCheck)
             }
             if !s.board.suggested.is_empty() && text.is_empty() {
-                v.row("suggest", ui.Box {}) { mut v => button(mut v, f, "use", "Isi dengan ${s.board.suggested}", false, .CheckText { text: s.board.suggested.clone() }) }
+                v.row("suggest", ui.Box {}) { mut v => button(mut v, f, "use", t("Isi dengan ${s.board.suggested}", "Use ${s.board.suggested}"), false, .CheckText { text: s.board.suggested.clone() }) }
             }
-            say_wrapped(mut v, "risk", "Berjalan sendiri setiap ada perubahan dan bisa menjalankan kode yang ditulis agent, tanpa sandbox.", 12.5, f.regular, FAINT)
+            say_wrapped(f, mut v, "risk", t("Berjalan sendiri setiap ada perubahan dan bisa menjalankan kode yang ditulis agent, tanpa sandbox.", "Runs by itself on every change and can run code written by agents, without a sandbox."), 12.5, f.regular, FAINT)
             if text.trim() != s.board.check {
                 v.row("bar", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                    button(mut v, f, "save", if text.trim().is_empty() { "Kembali ke bawaan" } else { "Simpan dan periksa" }, true, .SaveCheck)
-                    quiet(mut v, f, "cancel", "Batal", .Escape)
+                    button(mut v, f, "save", if text.trim().is_empty() { t("Kembali ke bawaan", "Back to the default") } else { t("Simpan dan periksa", "Save and check") }, true, .SaveCheck)
+                    quiet(mut v, f, "cancel", t("Batal", "Cancel"), .Escape)
                 }
             }
         }
         v.col("result", ui.Box { style: box, gap: 6.0 }) { mut v =>
-            say(mut v, "title", "Hasil terakhir", 14.0, f.semi, INK)
+            say(f, mut v, "title", t("Hasil terakhir", "Last result"), 14.0, f.semi, INK)
             let bad = match s.board.fit { .Some(x) => !x.problem.is_empty() || !x.clashes.is_empty(), .None => false }
-            say_wrapped(mut v, "text", fit_status(s.board, s.zone), 13.0, f.regular, if bad { RED } else { SOFT })
+            say_wrapped(f, mut v, "text", fit_status(s.board, s.zone), 13.0, f.regular, if bad { RED } else { SOFT })
             if s.board.fit is .Some(x) {
                 for i in 0..x.clashes.len() {
                     let task = x.clashes[i].task.clone()
                     v.row("open$i", ui.Box {}) { mut v =>
                         v.on_click(.Send { request: .Open { chat: .Some(task) } })
-                        say_wrapped(mut v, "pair", "${chat_title(s, x.clashes[i].task)} dengan ${chat_title(s, x.clashes[i].other)}", 13.0, f.regular, INK)
+                        say_wrapped(f, mut v, "pair", t("${chat_title(s, x.clashes[i].task)} dengan ${chat_title(s, x.clashes[i].other)}", "${chat_title(s, x.clashes[i].task)} with ${chat_title(s, x.clashes[i].other)}"), 13.0, f.regular, INK)
                     }
                 }
             }
@@ -842,35 +852,35 @@ priv fn draw_fits(s: Pane, mut v: ui.View<Act>) {
 
 /// Hasil terakhir untuk panel Kecocokan, termasuk saat belum ada yang bisa dibandingkan.
 pub fn fit_status(b: Board, zone: i64) -> str {
-    let .Some(x) = b.fit else { return if b.check.is_empty() { "Belum ada. Pemeriksaan mulai setelah ada chat yang mengubah berkas." } else { "Sedang memeriksa…" } }
+    let .Some(x) = b.fit else { return if b.check.is_empty() { t("Belum ada. Pemeriksaan mulai setelah ada chat yang mengubah berkas.", "None yet. Checking starts once a chat changes files.") } else { t("Sedang memeriksa…", "Checking…") } }
     if !x.problem.is_empty() { return clip(x.problem, 700) }
     let short = fit_text(b.fit, zone)
     if !short.is_empty() { return "$short." }
-    if b.check.is_empty() { "Belum ada dua chat yang bisa dibandingkan." } else { "Perintahnya lolos di ${b.branch}, ${clock_text(x.at, zone)}. Kecocokan dinilai begitu ada chat yang mengubah berkas." }
+    if b.check.is_empty() { t("Belum ada dua chat yang bisa dibandingkan.", "There are no two chats to compare yet.") } else { t("Perintahnya lolos di ${b.branch}, ${clock_text(x.at, zone)}. Kecocokan dinilai begitu ada chat yang mengubah berkas.", "The command passes on ${b.branch}, ${clock_text(x.at, zone)}. Fit is judged once a chat changes files.") }
 }
 
 priv fn draw_notes(s: Pane, mut v: ui.View<Act>) {
     let f = s.faces
     let pad = v.style(ui.Style { pad: ui.Insets.all(12.0) })
     v.scroll("notes", ui.Box { h: .Fill, gap: 8.0, style: pad }) { mut v =>
-        say_wrapped(mut v, "lead", "Dibaca semua agent sebelum mulai bekerja. Klik catatan untuk mengubahnya.", 13.5, f.regular, SOFT)
+        say_wrapped(f, mut v, "lead", t("Dibaca semua agent sebelum mulai bekerja. Klik catatan untuk mengubahnya.", "Read by all agents before they start. Click a note to change it."), 13.5, f.regular, SOFT)
         let editing: i64 = match s.editing { .Some(e) => e.id, .None => -1 }
         for n in s.board.notes {
             if n.id == editing { draw_editing(s, mut v) } else {
                 let box = v.style(ui.Style { bg: .Some(WELL), hover_bg: .Some(ui.Color.from_rgb(0x1c070f, 0.7)), border_w: 1.0, border: .Some(LINE), radius: 11.0, pad: ui.Insets { left: 11.0, right: 5.0, top: 9.0, bottom: 4.0 }, animate: true })
                 v.col("n${n.id}", ui.Box { style: box, gap: 2.0 }) { mut v =>
                     v.on_click(.EditNote { id: n.id, text: n.text.clone() })
-                    say_full(mut v, s.art, "text", n.text, 14.0, f.regular, INK, dock_width(s) - 42.0)
+                    say_full(f, mut v, s.art, "text", n.text, 14.0, f.regular, INK, dock_width(s) - 42.0)
                     v.row("meta", ui.Box { align: .Center }) { mut v =>
-                        say(mut v, "from", "Dari ${n.author}", 12.5, f.regular, FAINT)
+                        say(f, mut v, "from", "${t("Dari", "From")} ${if n.author == "Kamu" { t("Kamu", "You") } else { n.author.clone() }}", 12.5, f.regular, FAINT)
                         v.space()
-                        quiet(mut v, f, "drop", "Hapus", .Send { request: .DropNote { id: n.id } })
+                        quiet(mut v, f, "drop", t("Hapus", "Delete"), .Send { request: .DropNote { id: n.id } })
                     }
                 }
             }
         }
         if editing == 0 { draw_editing(s, mut v) } else {
-            v.row("add", ui.Box { justify: .Center }) { mut v => button(mut v, f, "new", "Tambah catatan", false, .EditNote { id: 0, text: "" }) }
+            v.row("add", ui.Box { justify: .Center }) { mut v => button(mut v, f, "new", t("Tambah catatan", "Add a note"), false, .EditNote { id: 0, text: "" }) }
         }
     }
 }
@@ -882,11 +892,11 @@ priv fn draw_editing(s: Pane, mut v: ui.View<Act>) {
     let box = v.style(ui.Style { bg: .Some(WELL), border_w: 1.0, border: .Some(SOFT), radius: 11.0, pad: ui.Insets.all(8.0) })
     let field = v.style(ui.Style { font: ui.Font.sized(14.0, f.regular), color: .Some(INK), caret_ink: .Some(INK), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()) })
     v.col("edit", ui.Box { style: box, gap: 6.0 }) { mut v =>
-        v.field("field", "Catatan untuk semua agent", e.text, ui.FieldSpec { style: field, font: .Some(ui.Font.sized(14.0, f.regular)) }) { move x => .NoteText { text: x } }
+        v.field("field", tr(f, "Catatan untuk semua agent", "Note for all agents"), e.text, ui.FieldSpec { style: field, font: .Some(ui.Font.sized(14.0, f.regular)) }) { move x => .NoteText { text: x } }
         v.on_key(ui.KeyIn.Enter, ui.Mods {}, .SaveNote)
         v.row("bar", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-            button(mut v, f, "save", "Simpan", true, .SaveNote)
-            quiet(mut v, f, "cancel", "Batal", .Escape)
+            button(mut v, f, "save", t("Simpan", "Save"), true, .SaveNote)
+            quiet(mut v, f, "cancel", t("Batal", "Cancel"), .Escape)
         }
     }
 }
@@ -897,24 +907,24 @@ priv fn draw_browser(s: Pane, mut v: ui.View<Act>) {
     let pad = v.style(ui.Style { pad: ui.Insets.all(12.0) })
     let frame = v.style(ui.Style { bg: .Some(WELL), border_w: 1.0, border: .Some(LINE), radius: 8.0 })
     v.scroll("browser", ui.Box { h: .Fill, gap: 10.0, style: pad }) { mut v =>
-        say_wrapped(mut v, "lead", "Buka browser ini dan masuk ke akunmu di sana, misalnya Instagram. Saat butuh bantuan agent, bagikan halaman yang sedang terlihat.", 13.5, f.regular, SOFT)
+        say_wrapped(f, mut v, "lead", t("Buka browser ini dan masuk ke akunmu di sana, misalnya Instagram. Saat butuh bantuan agent, bagikan halaman yang sedang terlihat.", "Open this browser and sign in to your account there, Instagram for example. When you need an agent's help, share the page you are looking at."), 13.5, f.regular, SOFT)
         v.row("bar", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-            button(mut v, f, "open", "Buka browser", false, .Send { request: .OpenBrowser })
-            button(mut v, f, "share", if s.sharing { "Memotret…" } else { "Bagikan halaman ini" }, true, .SharePage)
+            button(mut v, f, "open", t("Buka browser", "Open browser"), false, .Send { request: .OpenBrowser })
+            button(mut v, f, "share", if s.sharing { t("Memotret…", "Capturing…") } else { t("Bagikan halaman ini", "Share this page") }, true, .SharePage)
         }
-        if !s.share_problem.is_empty() { say_wrapped(mut v, "problem", s.share_problem, 13.5, f.regular, RED) }
+        if !s.share_problem.is_empty() { say_wrapped(f, mut v, "problem", s.share_problem, 13.5, f.regular, RED) }
         if s.attached is .Some(a) {
             v.col("frame", ui.Box { style: frame, w: .Fixed { pt: 536.0 } }) { mut v =>
                 v.image("shot", ui.Size { w: 536.0, h: 335.0 }, a.image)
-                v.describe_image("Halaman ${a.page.title}")
+                v.describe_image("${tr(f, "Halaman", "Page")} ${in_lang(a.page.title, f.english)}")
             }
             v.row("foot", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                say_wrapped(mut v, "title", "${a.page.title}, ${clock_text(a.at, s.zone)}", 13.0, f.regular, SOFT)
-                quiet(mut v, f, "drop", "Lepas", .DropPage)
+                say_wrapped(f, mut v, "title", "${a.page.title}, ${clock_text(a.at, s.zone)}", 13.0, f.regular, SOFT)
+                quiet(mut v, f, "drop", t("Lepas", "Remove"), .DropPage)
             }
-            say_wrapped(mut v, "next", "Belum dikirim. Gambar ini ikut dengan pesanmu berikutnya ke agent yang kamu pilih, lalu dihapus setelah dijawab.", 13.5, f.regular, INK)
+            say_wrapped(f, mut v, "next", t("Belum dikirim. Gambar ini ikut dengan pesanmu berikutnya ke agent yang kamu pilih, lalu dihapus setelah dijawab.", "Not sent yet. This picture goes with your next message to the agents you choose and is deleted after they answer."), 13.5, f.regular, INK)
         }
-        say_wrapped(mut v, "limits", "Agent hanya menerima gambar isi halamannya, tanpa tab dan alamatnya, dan hanya saat kamu menekan Bagikan. Mereka tidak bisa mengklik, mengetik, atau mengirim pesan di browser ini.", 13.5, f.regular, SOFT)
+        say_wrapped(f, mut v, "limits", t("Agent hanya menerima gambar isi halamannya, tanpa tab dan alamatnya, dan hanya saat kamu menekan Bagikan. Mereka tidak bisa mengklik, mengetik, atau mengirim pesan di browser ini.", "Agents only get a picture of the page, without tabs or the address, and only when you press Share. They cannot click, type, or send messages in this browser."), 13.5, f.regular, SOFT)
     }
 }
 
@@ -928,31 +938,31 @@ priv fn draw_preview(s: Pane, mut v: ui.View<Act>) {
     let field = v.style(ui.Style { font: ui.Font.sized(13.0, f.mono), color: .Some(if text.is_empty() { FAINT } else { INK }), caret_ink: .Some(INK), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()) })
     let frame = v.style(ui.Style { bg: .Some(WELL), border_w: 1.0, border: .Some(LINE), radius: 8.0 })
     v.scroll("preview", ui.Box { h: .Fill, gap: 10.0, style: pad }) { mut v =>
-        say_wrapped(mut v, "lead", "Halaman di ${if s.board.detail is .Some(_) { "chat ini" } else { "proyek ini" }}, dipotret ulang setiap kali berkasnya berubah.", 13.5, f.regular, SOFT)
+        say_wrapped(f, mut v, "lead", if s.board.detail is .Some(_) { t("Halaman di chat ini, dipotret ulang setiap kali berkasnya berubah.", "The page in this chat, captured again whenever its files change.") } else { t("Halaman di proyek ini, dipotret ulang setiap kali berkasnya berubah.", "The page in this project, captured again whenever its files change.") }, 13.5, f.regular, SOFT)
         v.row("edge", ui.Box { style: edge }) { mut v =>
-            v.field("field", "Otomatis, atau tulis misalnya localhost:3000", text, ui.FieldSpec { style: field, font: .Some(ui.Font.sized(13.0, f.mono)) }) { move x => .PageText { text: x } }
+            v.field("field", tr(f, "Otomatis, atau tulis misalnya localhost:3000", "Automatic, or type for example localhost:3000"), text, ui.FieldSpec { style: field, font: .Some(ui.Font.sized(13.0, f.mono)) }) { move x => .PageText { text: x } }
             v.on_key(ui.KeyIn.Enter, ui.Mods {}, .SavePage)
         }
         if text.trim() != s.board.page {
             v.row("bar", ui.Box { gap: 6.0, align: .Center }) { mut v =>
-                if clean_page(text) is .Some(_) { button(mut v, f, "save", "Pakai", true, .SavePage) } else { say_wrapped(mut v, "bad", "Harus berkas .html di folder ini atau alamat web", 13.0, f.regular, RED) }
-                quiet(mut v, f, "cancel", "Batal", .Escape)
+                if clean_page(text) is .Some(_) { button(mut v, f, "save", t("Pakai", "Use"), true, .SavePage) } else { say_wrapped(f, mut v, "bad", t("Harus berkas .html di folder ini atau alamat web", "Must be an .html file in this folder or a web address"), 13.0, f.regular, RED) }
+                quiet(mut v, f, "cancel", t("Batal", "Cancel"), .Escape)
             }
         }
         let current: Option<Picture> = match s.picture { .Some(p) => if p.look == look { .Some(p.clone()) } else { .None }, .None => .None }
         if current is .Some(p) {
-            if !p.problem.is_empty() { say_wrapped(mut v, "problem", p.problem, 13.5, f.regular, SOFT) }
+            if !p.problem.is_empty() { say_wrapped(f, mut v, "problem", p.problem, 13.5, f.regular, SOFT) }
             if p.image.raw != 0 {
                 v.col("frame", ui.Box { style: frame, w: .Fixed { pt: 536.0 } }) { mut v =>
                     v.image("shot", ui.Size { w: 536.0, h: 335.0 }, p.image)
-                    v.describe_image("Pratinjau ${p.page}")
+                    v.describe_image("${tr(f, "Pratinjau", "Preview of")} ${p.page}")
                 }
                 v.row("foot", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    say_wrapped(mut v, "page", "${p.page}, ${clock_text(p.at, s.zone)}", 12.5, f.mono, SOFT)
-                    button(mut v, f, "open", "Buka di browser", false, .Send { request: .OpenPage { look: look.clone() } })
+                    say_wrapped(f, mut v, "page", "${p.page}, ${clock_text(p.at, s.zone)}", 12.5, f.mono, SOFT)
+                    button(mut v, f, "open", t("Buka di browser", "Open in browser"), false, .Send { request: .OpenPage { look: look.clone() } })
                 }
             }
-        } else { say(mut v, "wait", "Memotret halaman…", 13.5, f.regular, FAINT) }
+        } else { say(f, mut v, "wait", t("Memotret halaman…", "Capturing the page…"), 13.5, f.regular, FAINT) }
     }
 }
 
@@ -969,32 +979,32 @@ priv fn draw_crews(s: Pane, mut v: ui.View<Act>) {
                 v.row("head", ui.Box { gap: 8.0, align: .Center }) { mut v =>
                     avatar(mut v, f, "face", name, false, 0)
                     v.col("words", ui.Box { w: .Fill }) { mut v =>
-                        say(mut v, "name", agent_label(name), 14.0, f.semi, INK)
-                        say(mut v, "model", "Model: ${short(model_label(c), 24)}", 12.5, f.regular, SOFT)
+                        say(f, mut v, "name", agent_label(name), 14.0, f.semi, INK)
+                        say(f, mut v, "model", "Model: ${short(in_lang(model_label(c), f.english), 24)}", 12.5, f.regular, SOFT)
                     }
-                    button(mut v, f, "pick", if open { "Tutup" } else { "Ganti" }, false, .Models { agent: c.agent })
+                    button(mut v, f, "pick", if open { t("Tutup", "Close") } else { t("Ganti", "Change") }, false, .Models { agent: c.agent })
                 }
                 if open {
                     v.col("models", ui.Box { gap: 1.0 }) { mut v =>
-                        model_row(mut v, f, 0, "Bawaan ${agent_label(name)}", c.model.is_empty(), .UseModel { agent: c.agent, model: "" })
+                        model_row(mut v, f, 0, t("Bawaan ${agent_label(name)}", "${agent_label(name)} default"), c.model.is_empty(), .UseModel { agent: c.agent, model: "" })
                         for i in 0..c.models.len() { model_row(mut v, f, i + 1, c.models[i].label, c.models[i].id == c.model, .UseModel { agent: c.agent, model: c.models[i].id.clone() }) }
                     }
                 }
                 let persona = persona_of(s.board.personas, c.agent)
                 v.row("persona", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    say_wrapped(mut v, "text", if persona.is_empty() { "Belum ada persona" } else { "Persona: ${short(persona.replace("\n", " "), 90)}" }, 13.0, f.regular, if persona.is_empty() { FAINT } else { SOFT })
-                    quiet(mut v, f, "edit", if persona.is_empty() { "Tulis" } else { "Ubah" }, .EditPersona { agent: c.agent })
+                    say_wrapped(f, mut v, "text", if persona.is_empty() { t("Belum ada persona", "No persona yet") } else { "Persona: ${short(persona.replace("\n", " "), 90)}" }, 13.0, f.regular, if persona.is_empty() { FAINT } else { SOFT })
+                    quiet(mut v, f, "edit", if persona.is_empty() { t("Tulis", "Write") } else { t("Ubah", "Edit") }, .EditPersona { agent: c.agent })
                 }
                 for i in 0..c.limits.len() { draw_limit(s, c, c.limits[i], i, mut v) }
                 if !c.checked {
-                    let text = if c.agent == .Antigravity { "Pemakaian dan daftar model dibaca setelah Antigravity dipakai, atau lewat Periksa lagi." } else { "Membaca pemakaian…" }
-                    say_wrapped(mut v, "wait", text, 13.0, f.regular, FAINT)
+                    let text = if c.agent == .Antigravity { t("Pemakaian dan daftar model dibaca setelah Antigravity dipakai, atau lewat Periksa lagi.", "Usage and models are read after Antigravity is used, or with Check again.") } else { t("Membaca pemakaian…", "Reading usage…") }
+                    say_wrapped(f, mut v, "wait", text, 13.0, f.regular, FAINT)
                 }
-                if !c.problem.is_empty() { say_wrapped(mut v, "problem", c.problem, 13.0, f.regular, RED) }
+                if !c.problem.is_empty() { say_wrapped(f, mut v, "problem", c.problem, 13.0, f.regular, RED) }
             }
         }
-        say_wrapped(mut v, "source", "Angka ini berasal dari perintah resmi tiap CLI.", 12.5, f.regular, FAINT)
-        v.row("again", ui.Box { justify: .Center }) { mut v => button(mut v, f, "check", "Periksa lagi", false, .Send { request: .CheckUsage }) }
+        say_wrapped(f, mut v, "source", t("Angka ini berasal dari perintah resmi tiap CLI.", "These numbers come from each CLI's official command."), 12.5, f.regular, FAINT)
+        v.row("again", ui.Box { justify: .Center }) { mut v => button(mut v, f, "check", t("Periksa lagi", "Check again"), false, .Send { request: .CheckUsage }) }
     }
 }
 
@@ -1002,7 +1012,7 @@ priv fn model_row(mut v: ui.View<Act>, f: Faces, i: u64, label: str, on: bool, m
     let style = row_style(mut v, on)
     v.row_ix(i, ui.Box { style }) { mut v =>
         v.on_click(move act)
-        say(mut v, "label", short(label, 36), 13.5, if on { f.semi } else { f.regular }, INK)
+        say(f, mut v, "label", short(in_lang(label, f.english), 36), 13.5, if on { f.semi } else { f.regular }, INK)
     }
 }
 
@@ -1015,14 +1025,14 @@ priv fn draw_limit(s: Pane, c: Crew, l: Limit, i: u64, mut v: ui.View<Act>) {
     let fill = v.style(ui.Style { bg: .Some(if l.used >= 90 { RED } else { agent_color(agent_name(c.agent)) }), radius: 3.0 })
     v.col("l$i", ui.Box { gap: 5.0 }) { mut v =>
         v.row("words", ui.Box { align: .Center }) { mut v =>
-            say(mut v, "label", if l.group.is_empty() { l.label } else { "${l.group}, ${l.label}" }, 13.0, f.regular, SOFT)
+            say(f, mut v, "label", if l.group.is_empty() { l.label } else { "${l.group}, ${l.label}" }, 13.0, f.regular, SOFT)
             v.space()
-            say(mut v, "used", "${l.used}% terpakai", 13.0, f.semi, INK)
+            say(f, mut v, "used", t("${l.used}% terpakai", "${l.used}% used"), 13.0, f.semi, INK)
         }
         v.row("bar", ui.Box { w: .Fixed { pt: BAR_W }, h: .Fixed { pt: 6.0 }, style: track }) { mut v =>
             v.rect("fill", ui.Box { w: .Fixed { pt: BAR_W * std.num.min(100, l.used).to_f32() / 100.0 }, h: .Fill, style: fill })
         }
-        if !l.resets.is_empty() { say(mut v, "resets", "Mulai lagi ${l.resets}", 12.5, f.regular, FAINT) }
+        if !l.resets.is_empty() { say(f, mut v, "resets", t("Mulai lagi ${l.resets}", "Resets ${l.resets}"), 12.5, f.regular, FAINT) }
     }
 }
 
@@ -1035,20 +1045,20 @@ priv fn draw_foot(s: Pane, mut v: ui.View<Act>) {
         if t.status == "berjalan" { running.push(agent_label(t.agent)) } else { waiting += 1 }
     }
     v.row("foot", ui.Box { h: .Fixed { pt: 32.0 }, gap: 14.0, align: .Center, style: bar }) { mut v =>
-        say(mut v, "run", if running.is_empty() { "Tidak ada agent yang bekerja" } else { "Bekerja: ${std.text.join(running, ", ")}" }, 12.5, f.regular, SOFT)
+        say(f, mut v, "run", if running.is_empty() { t("Tidak ada agent yang bekerja", "No agents are working") } else { "${t("Bekerja", "Working")}: ${std.text.join(running, ", ")}" }, 12.5, f.regular, SOFT)
         let others: u64 = 0
         for p in s.board.places { if p.repo != s.board.repo { others += p.active } }
-        if others > 0 { say(mut v, "others", "$others giliran di proyek lain", 12.5, f.regular, SOFT) }
-        if waiting > 0 { say(mut v, "wait", "$waiting menunggu giliran", 12.5, f.regular, SOFT) }
+        if others > 0 { say(f, mut v, "others", t("$others giliran di proyek lain", "$others turns in other projects"), 12.5, f.regular, SOFT) }
+        if waiting > 0 { say(f, mut v, "wait", t("$waiting menunggu giliran", "$waiting waiting"), 12.5, f.regular, SOFT) }
         let fits = fit_text(s.board.fit, s.zone)
         if !fits.is_empty() {
             v.row("fits", ui.Box { w: .Hug }) { mut v =>
                 v.on_click(.Panel { tab: .Fits })
-                say(mut v, "fit", fits, 12.5, f.regular, if s.board.fit is .Some(x) && (!x.clashes.is_empty() || !x.problem.is_empty()) { RED } else { SOFT })
+                say(f, mut v, "fit", fits, 12.5, f.regular, if s.board.fit is .Some(x) && (!x.clashes.is_empty() || !x.problem.is_empty()) { RED } else { SOFT })
             }
         }
         v.space()
-        say(mut v, "hint", "Menutup jendela menghentikan agent", 12.5, f.regular, FAINT)
+        say(f, mut v, "hint", t("Menutup jendela menghentikan agent", "Closing the window stops the agents"), 12.5, f.regular, FAINT)
     }
 }
 
@@ -1059,15 +1069,15 @@ priv fn draw_palette(s: Pane, query: str, mut v: ui.View<Act>) {
     let field = v.style(ui.Style { font: ui.Font.sized(16.0, f.regular), color: .Some(INK), caret_ink: .Some(INK), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()) })
     v.col("palette", ui.Box { w: .Fill, h: .Fill, align: .Center, style: veil }) { mut v =>
         v.col("box", ui.Box { w: .Fixed { pt: 540.0 }, style: box, gap: 2.0 }) { mut v =>
-            v.field("query", "Ketik perintah atau judul chat", query, ui.FieldSpec { h: .Fixed { pt: 42.0 }, style: field, font: .Some(ui.Font.sized(16.0, f.regular)) }) { move x => .Query { text: x } }
+            v.field("query", tr(f, "Ketik perintah atau judul chat", "Type a command or a chat title"), query, ui.FieldSpec { h: .Fixed { pt: 42.0 }, style: field, font: .Some(ui.Font.sized(16.0, f.regular)) }) { move x => .Query { text: x } }
             v.on_key(ui.KeyIn.Enter, ui.Mods {}, .Command { index: 0 })
             let list = choices(s)
-            if list.is_empty() { say(mut v, "none", "Tidak ada perintah yang cocok.", 14.0, f.regular, SOFT) }
+            if list.is_empty() { say(f, mut v, "none", t("Tidak ada perintah yang cocok.", "No matching commands."), 14.0, f.regular, SOFT) }
             for i in 0..list.len() {
                 let style = row_style(mut v, i == 0)
                 v.row_ix(i, ui.Box { style }) { mut v =>
                     v.on_click(.Command { index: i })
-                    say(mut v, "label", list[i].label, 14.5, f.regular, INK)
+                    say(f, mut v, "label", list[i].label, 14.5, f.regular, INK)
                 }
             }
         }

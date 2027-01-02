@@ -30,7 +30,7 @@ pub fn agent_color(agent: str) -> ui.Color {
 
 /// Huruf yang dipakai jendela.
 @derive(Eq, Copy)
-pub struct Faces { regular: u8 = ui.FACE_REGULAR, semi: u8 = ui.FACE_SEMIBOLD, mono: u8 = ui.FACE_MONO }
+pub struct Faces { regular: u8 = ui.FACE_REGULAR, semi: u8 = ui.FACE_SEMIBOLD, mono: u8 = ui.FACE_MONO, english: bool = false }
 
 /// Gaya teks `size` poin.
 pub fn ink(mut v: ui.View<Act>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
@@ -38,15 +38,15 @@ pub fn ink(mut v: ui.View<Act>, size: f32, face: u8, color: ui.Color) -> ui.Styl
 }
 
 /// Teks satu gaya.
-pub fn say(mut v: ui.View<Act>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
+pub fn say(f: Faces, mut v: ui.View<Act>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
     let style = ink(mut v, size, face, color)
-    v.text(key, text, style)
+    v.text(key, in_lang(text, f.english), style)
 }
 
 /// Teks yang dilipat selebar tempatnya.
-pub fn say_wrapped(mut v: ui.View<Act>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
+pub fn say_wrapped(f: Faces, mut v: ui.View<Act>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
     let style = ink(mut v, size, face, color)
-    v.text_box(key, text, .Fill, .Hug, style)
+    v.text_box(key, in_lang(text, f.english), .Fill, .Hug, style)
 }
 
 /// Tombol setinggi 32 poin; `strong` untuk tindakan utama.
@@ -63,7 +63,7 @@ pub fn button(mut v: ui.View<Act>, f: Faces, key: str, label: str, strong: bool,
     })
     v.row(key, ui.Box { style, w: .Hug, h: .Fixed { pt: 32.0 }, align: .Center, justify: .Center }) { mut v =>
         v.on_click(move act)
-        say(mut v, "label", label, 13.5, f.semi, if strong { DARK } else { INK })
+        say(f, mut v, "label", label, 13.5, f.semi, if strong { DARK } else { INK })
     }
 }
 
@@ -72,7 +72,7 @@ pub fn quiet(mut v: ui.View<Act>, f: Faces, key: str, label: str, move act: Act)
     let style = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(LIFT), pressed_bg: .Some(LINE), radius: 7.0, pad: ui.Insets.xy(8.0, 0.0), animate: true })
     v.row(key, ui.Box { style, w: .Hug, h: .Fixed { pt: 28.0 }, align: .Center }) { mut v =>
         v.on_click(move act)
-        say(mut v, "label", label, 13.0, f.regular, SOFT)
+        say(f, mut v, "label", label, 13.0, f.regular, SOFT)
     }
 }
 
@@ -91,7 +91,7 @@ pub fn avatar(mut v: ui.View<Act>, f: Faces, key: str, who: str, busy: bool, ste
         }
         v.row("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.row("disc", ui.Box { style: disc, w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center }) { mut v =>
-                say(mut v, "letter", letter, 12.5, f.semi, DARK)
+                say(f, mut v, "letter", letter, 12.5, f.semi, DARK)
             }
         }
     }
@@ -109,12 +109,12 @@ pub fn agent_label(agent: str) -> str {
 /// Lama kerja, misalnya "3 mnt 5 dtk".
 pub fn span_text(secs: i64) -> str {
     let s = if secs < 0 { 0 } else { secs }
-    if s < 60 { "$s dtk" } else if s < 3600 { "${s / 60} mnt ${s % 60} dtk" } else { "${s / 3600} jam ${(s % 3600) / 60} mnt" }
+    if s < 60 { t("$s dtk", "${s}s") } else if s < 3600 { t("${s / 60} mnt ${s % 60} dtk", "${s / 60}m ${s % 60}s") } else { t("${s / 3600} jam ${(s % 3600) / 60} mnt", "${s / 3600}h ${(s % 3600) / 60}m") }
 }
 
 /// Berapa lama yang lalu.
 pub fn ago_text(secs: i64) -> str {
-    if secs < 60 { "baru saja" } else if secs < 3600 { "${secs / 60} mnt" } else if secs < 86400 { "${secs / 3600} jam" } else { "${secs / 86400} hari" }
+    if secs < 60 { t("baru saja", "just now") } else if secs < 3600 { t("${secs / 60} mnt", "${secs / 60}m") } else if secs < 86400 { t("${secs / 3600} jam", "${secs / 3600}h") } else { t("${secs / 86400} hari", "${secs / 86400}d") }
 }
 
 /// Nama tugas dari `prompt`: paling banyak empat kata, dan belum ada di `taken`.
@@ -153,7 +153,7 @@ pub fn name_from(prompt: str, taken: Vec<str>) -> str {
 /// UTC dalam detik.
 pub fn clock_text(secs: i64, zone: i64) -> str {
     let minutes = (secs + zone) % 86400 / 60
-    "${two_digits(minutes / 60)}.${two_digits(minutes % 60)}"
+    t("${two_digits(minutes / 60)}.${two_digits(minutes % 60)}", "${two_digits(minutes / 60)}:${two_digits(minutes % 60)}")
 }
 
 priv fn two_digits(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }

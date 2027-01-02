@@ -52,7 +52,7 @@ pub fn create_worktrees(repo: str, jobs: Vec<Job>) -> Vec<Worktree> needs { std.
             e => {
                 for tree in trees {
                     discard_worktree(repo, tree) catch {
-                        _ => fail GitError { message: "worktree ${tree.path} gagal dibuang; hapus dengan git worktree remove" },
+                        _ => fail GitError { message: t("worktree ${tree.path} gagal dibuang; hapus dengan git worktree remove", "worktree ${tree.path} could not be removed; delete it with git worktree remove") },
                     }
                 }
                 fail e

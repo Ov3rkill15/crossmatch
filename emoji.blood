@@ -222,17 +222,17 @@ pub fn load_emoji(mut art: Map<str, ui.ImageId>, b: Board, handle: u64) -> bool 
 }
 
 /// Satu baris teks yang boleh berisi emoji.
-pub fn say_line(mut v: ui.View<Act>, art: Map<str, ui.ImageId>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
-    let parts = drawable(text, art)
-    if !parts.any({ p => p.emoji }) { return say(mut v, key, text, size, face, color) }
+pub fn say_line(f: Faces, mut v: ui.View<Act>, art: Map<str, ui.ImageId>, key: str, text: str, size: f32, face: u8, color: ui.Color) {
+    let parts = drawable(in_lang(text, f.english), art)
+    if !parts.any({ p => p.emoji }) { return say(f, mut v, key, text, size, face, color) }
     let style = ink(mut v, size, face, color)
     v.row(key, ui.Box { w: .Hug, align: .Center }) { mut v => draw_pieces(mut v, art, parts, size, style) }
 }
 
 /// Teks yang dilipat selebar tempatnya. `wide` adalah lebar tempat itu; hanya dipakai jika ada emoji.
-pub fn say_full(mut v: ui.View<Act>, art: Map<str, ui.ImageId>, key: str, text: str, size: f32, face: u8, color: ui.Color, wide: f32) {
-    let parts = drawable(text, art)
-    if !parts.any({ p => p.emoji }) { return say_wrapped(mut v, key, text, size, face, color) }
+pub fn say_full(f: Faces, mut v: ui.View<Act>, art: Map<str, ui.ImageId>, key: str, text: str, size: f32, face: u8, color: ui.Color, wide: f32) {
+    let parts = drawable(in_lang(text, f.english), art)
+    if !parts.any({ p => p.emoji }) { return say_wrapped(f, mut v, key, text, size, face, color) }
     let style = ink(mut v, size, face, color)
     let font = ui.Font.sized(size, face)
     let lines = fold(parts, wide, emoji_side(size), { t => v.measure_text(t, font) })

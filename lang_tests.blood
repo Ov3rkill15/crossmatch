@@ -1,0 +1,46 @@
+namespace crossmatch
+
+test "tulisan dua bahasa dipilih saat ditampilkan, juga yang bersarang" {
+    let inner = t("selesai", "done")
+    let text = "Claude: ${t("giliran $inner", "turn $inner")}!"
+    assert in_lang(text, false) == "Claude: giliran selesai!"
+    assert in_lang(text, true) == "Claude: turn done!"
+    assert in_lang("biasa", true) == "biasa"
+    assert in_lang("\u{10f0f2}\u{10f0f1}sisa", false) == "sisa"
+}
+
+test "keluaran agent tidak bisa membawa tulisan dua bahasa" {
+    assert printable(t("aman", "danger")) == "amandanger"
+    assert legible(t("aman", "safe")) == t("aman", "safe")
+    // Juga lewat penulisan JSON, yang baru menjadi tanda setelah dibaca.
+    let line = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"\\udbfc\\udcf0aman\"},{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"\\udbfc\\udcf0ls\"}}]}}"
+    let heard = hear(.Claude, line, "")
+    assert heard.len() == 3 && step_text(heard[1]) == .Some("aman")
+    assert step_text(heard[2]) == .Some("${t("Menjalankan", "Running")} ls")
+}
+
+test "pilihan bahasa diingat, dan pemakai lama tetap berbahasa Indonesia" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
+        defer tmp.close_quiet()
+        let data = tmp.path()
+        assert load_english(data, "C.UTF-8") && !load_english(data, "id_ID.UTF-8")
+        std.sys.write_text(projects_path(data), "/repo\n")?
+        assert !load_english(data, "en_US.UTF-8")
+        save_english(data, true)?
+        assert load_english(data, "id_ID.UTF-8")
+        save_english(data, false)?
+        assert !load_english(data, "en_US.UTF-8")
+    }
+}
+
+test "prompt agent mengikuti bahasa tampilan tanpa meninggalkan tanda" {
+    for english in [false, true] {
+        let p = chat_prompt(english, .Codex, false, "", "", Page { file: "", title: "" }, [], [], "halo")
+        assert !p.contains("\u{10f0f0}") && !p.contains("\u{10f0f2}")
+        assert p.contains(if english { "Shared memory" } else { "Memori bersama" }) && !p.contains(if english { "Memori bersama" } else { "Shared memory" })
+    }
+    let (text, notes) = split_proposals("done\nMEMORY: whole rupiah")
+    assert text == "done" && notes == ["whole rupiah"]
+    assert mentioned("@all go").len() == 3 && calls_all("@all go")
+}

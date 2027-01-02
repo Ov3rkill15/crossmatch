@@ -13,7 +13,7 @@ fn answer_with(repo: str, tree: Worktree, commit: str, answer: str, tty: bool) -
     provide { std.sys.Stdio.Capture } {
         std.sys.Stdio.Capture.set_tty(tty)
         std.sys.Stdio.Capture.feed_text(answer)
-        ask_approval(repo, tree, "tugas", commit)?
+        ask_approval(false, repo, tree, "tugas", commit)?
     }
 }
 

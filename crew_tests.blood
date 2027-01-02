@@ -1,18 +1,23 @@
 namespace crossmatch
 
+priv fn limits_in(limits: Vec<Limit>, english: bool) -> Vec<Limit> {
+    [ Limit { group: in_lang(l.group, english), label: in_lang(l.label, english), used: l.used, resets: in_lang(l.resets, english) } for l in limits ]
+}
+
 test "pemakaian Claude Code dibaca dari keluaran resminya" {
     let text = "You are using your subscription\n\nCurrent session: 27% used · 1h 27m of 5h · resets Jan 1, 2027, 12:30am (Asia/Jakarta)\nCurrent week (all models): 45% used · day 3 of 7 · resets May 5, 2027, 12pm (Asia/Jakarta)\nLast 24h · 38 requests"
-    assert claude_limits(text) == [
+    assert limits_in(claude_limits(text), false) == [
         Limit { group: "", label: "5 jam", used: 27, resets: "1 Jan 00.30" },
         Limit { group: "", label: "Minggu ini", used: 45, resets: "5 Mei 12.00" },
     ]
+    assert limits_in(claude_limits(text), true)[1] == (Limit { group: "", label: "This week", used: 45, resets: "5 May 12:00" })
     assert claude_limits("tidak ada angka").is_empty()
 }
 
 test "pemakaian dan model Antigravity" {
     let text = "{\"command\":{\"data\":{\"groups\":[{\"name\":\"Gemini Models\",\"buckets\":[{\"window\":\"weekly\",\"remaining_fraction\":0.8995936,\"reset_time\":\"2027-01-03T03:37:08Z\"}]},{\"name\":\"Claude and GPT models\",\"buckets\":[{\"window\":\"5h\",\"remaining_fraction\":0.2}]}]}}}"
     let limits = agy_limits(text, 25200)
-    assert limits == [
+    assert limits_in(limits, false) == [
         Limit { group: "Gemini", label: "Minggu ini", used: 10, resets: "3 Jan 10.37" },
         Limit { group: "Claude dan GPT", label: "5 jam", used: 80, resets: "" },
     ]
@@ -28,7 +33,7 @@ test "pemakaian dan model Antigravity" {
 test "pemakaian dan model Codex" {
     let text = "{\"id\":1,\"result\":{}}\n{\"id\":2,\"result\":{\"data\":[{\"model\":\"gpt-a\",\"displayName\":\"GPT A\",\"hidden\":false},{\"model\":\"gpt-b\",\"hidden\":true}]}}\n{\"id\":3,\"result\":{\"rateLimits\":{\"primary\":{\"usedPercent\":60,\"windowDurationMins\":300,\"resetsAt\":1798738525},\"secondary\":null}}}\n"
     assert codex_models(text) == [Model { id: "gpt-a", label: "GPT A" }]
-    assert codex_limits(text, 25200) == [Limit { group: "", label: "5 jam", used: 60, resets: "1 Jan 00.35" }]
+    assert limits_in(codex_limits(text, 25200), false) == [Limit { group: "", label: "5 jam", used: 60, resets: "1 Jan 00.35" }]
     assert codex_limits("{\"id\":3,\"error\":{\"message\":\"belum masuk\"}}", 0).is_empty()
 }
 
@@ -37,7 +42,7 @@ test "model pilihan diingat" {
         let tmp = std.r#test.TempDir.with_prefix("crossmatch")?
         defer tmp.close_quiet()
         let crews = load_crews(tmp.path())
-        assert crews.len() == 3 && model_label(crews[0]) == "Bawaan"
+        assert crews.len() == 3 && in_lang(model_label(crews[0]), false) == "Bawaan"
         crews[0].model = "opus"
         save_models(tmp.path(), crews)?
         assert model_label(load_crews(tmp.path())[0]) == "Opus"

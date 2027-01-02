@@ -8,6 +8,7 @@ fn sample() -> Screen {
         ],
         selected: 0,
         merge: false,
+        english: false,
     }
 }
 

@@ -26,7 +26,7 @@ blood build
 
 For a large change, open an issue first so we can agree on the direction. The maintainer reviews every pull request and is the only one who merges to `main`.
 
-Comments, test names, and messages in the code are in Indonesian. If you do not write Indonesian, use English and say so in the pull request; the maintainer can translate.
+Comments and test names are in Indonesian. Text for the user is written in both languages, `t("Simpan", "Save")`. If you do not write Indonesian, use English and say so in the pull request; the maintainer can translate.
 
 ## Rules that do not change
 
@@ -48,12 +48,12 @@ Comments, test names, and messages in the code are in Indonesian. If you do not 
 | `fit.blood`, `atlas.blood` | Fit between chats; the code map |
 | `window.blood`, `view.blood`, `look.blood`, `atlas_view.blood`, `emoji.blood`, `draft.blood` | The window |
 | `screen.blood` | The terminal view |
+| `lang.blood` | English and Indonesian text |
 | `project.blood`, `adopt.blood` | Opening projects; moving data from the old name |
 | `native/` | Small C parts: window frame and emoji drawing |
 
 ## Good places to start
 
-- The interface is only in Indonesian. An English version would open it to many more people.
 - Emoji in the message box are still drawn by the UI library, without color.
 - In diffs, the code font joins characters such as `->` and `==` into one symbol.
 - The code map reads imports only for Python, JavaScript, TypeScript, C, and Rust.

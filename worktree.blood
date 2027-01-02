@@ -45,7 +45,7 @@ pub fn git(dir: str, args: Vec<str>) -> str needs { std.sys.Process } fails { st
 
 /// Membuat worktree baru untuk `task` dari commit HEAD `repo`. Gagal jika tugas itu sudah ada.
 pub fn create_worktree(repo: str, task: str) -> Worktree needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
-    if !valid_task(task) { fail GitError { message: "nama tugas tidak valid: $task" } }
+    if !valid_task(task) { fail GitError { message: t("nama tugas tidak valid: $task", "invalid task name: $task") } }
     let base = git(repo, ["rev-parse", "--verify", "HEAD"])?.trim()
     std.sys.Fs.make_dir_all(std.path.join(repo, ".crossmatch"))?
     std.sys.write_text(std.path.join(repo, ".crossmatch/.gitignore"), "*\n")?
@@ -63,7 +63,7 @@ pub fn worktree_diff(tree: Worktree) -> str needs { std.sys.Process } fails { st
 
 /// Worktree `task` yang sudah ada; `base` adalah commit terakhir yang sama dengan HEAD `repo`.
 pub fn open_worktree(repo: str, task: str) -> Worktree needs { std.sys.Process } fails { std.sys.IoError, GitError } {
-    if !valid_task(task) { fail GitError { message: "nama tugas tidak valid: $task" } }
+    if !valid_task(task) { fail GitError { message: t("nama tugas tidak valid: $task", "invalid task name: $task") } }
     let branch = task_branch(task)
     let base = git(repo, ["merge-base", "HEAD", branch.clone()])?.trim()
     Worktree { path: worktree_path(repo, task), branch, base }
@@ -71,13 +71,18 @@ pub fn open_worktree(repo: str, task: str) -> Worktree needs { std.sys.Process }
 
 /// `text` tanpa karakter kontrol selain tab dan baris baru, dan tanpa pembalik arah teks, agar
 /// keluaran agent tidak bisa mengendalikan terminal atau menyamarkan isi diff.
-pub fn printable(text: str) -> str {
+pub fn printable(text: str) -> str { cleaned(text, false) }
+
+/// Seperti `printable`, untuk pesan Crossmatch sendiri yang bisa memuat kedua bahasa.
+pub fn legible(text: str) -> str { cleaned(text, true) }
+
+priv fn cleaned(text: str, marks: bool) -> str {
     let out = ""
     for c in text.chars() {
         let code: u32 = c
         let control = (code < 32 && code != 9 && code != 10) || (code >= 127 && code < 160)
         let bidi = (code >= 0x202a && code <= 0x202e) || (code >= 0x2066 && code <= 0x2069)
-        if !control && !bidi { std.text.push_char(mut out, c) }
+        if !control && !bidi && (marks || !is_language_mark(code)) { std.text.push_char(mut out, c) }
     }
     out
 }

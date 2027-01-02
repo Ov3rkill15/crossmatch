@@ -156,16 +156,16 @@ pub fn shoot(look: Look, data: str, now: i64, cancelled: || -> bool) -> Shot nee
     shot.look = look.clone()
     shot.at = now
     if !(std.sys.Fs.exists(POWERSHELL) ?? false) {
-        shot.problem = "Pratinjau baru tersedia di Windows lewat WSL."
+        shot.problem = t("Pratinjau baru tersedia di Windows lewat WSL.", "The preview is only available on Windows with WSL for now.")
         return shot
     }
     shot.page = if look.page.is_empty() { find_page(look.folder) } else { look.page.clone() }
     if shot.page.is_empty() {
-        shot.problem = "Belum ada berkas HTML di sini. Kalau situsnya berjalan di server, tulis alamatnya di atas."
+        shot.problem = t("Belum ada berkas HTML di sini. Kalau situsnya berjalan di server, tulis alamatnya di atas.", "There is no HTML file here yet. If the site runs on a server, type its address above.")
         return shot
     }
     if !is_address(shot.page) && !(std.sys.Fs.exists(std.path.join(look.folder, shot.page)) ?? false) {
-        shot.problem = "${shot.page} belum ada."
+        shot.problem = t("${shot.page} belum ada.", "${shot.page} does not exist yet.")
         return shot
     }
     let out = std.path.join(data, "pratinjau.raw")
@@ -176,14 +176,14 @@ pub fn shoot(look: Look, data: str, now: i64, cancelled: || -> bool) -> Shot nee
                 shot.w = SHOT_W
                 shot.h = SHOT_H
                 shot.rgba = read_picture(out)?
-                if shot.rgba.is_empty() { "Gambarnya tidak lengkap." } else { "" }
+                if shot.rgba.is_empty() { t("Gambarnya tidak lengkap.", "The picture is incomplete.") } else { "" }
             }
-            .Exited { exit: .Code { code: 3 } } => "Edge atau Chrome tidak ditemukan di Windows.",
-            .Exited { exit: .Code { code: 4 } } | .TimedOut => "Halamannya terlalu lama dimuat.",
-            _ => "Halamannya tidak bisa dipotret. Kalau memakai server, pastikan servernya berjalan.",
+            .Exited { exit: .Code { code: 3 } } => t("Edge atau Chrome tidak ditemukan di Windows.", "Edge or Chrome was not found on Windows."),
+            .Exited { exit: .Code { code: 4 } } | .TimedOut => t("Halamannya terlalu lama dimuat.", "The page took too long to load."),
+            _ => t("Halamannya tidak bisa dipotret. Kalau memakai server, pastikan servernya berjalan.", "The page could not be captured. If it uses a server, make sure it is running."),
         }
     } catch {
-        std.sys.IoError { path, .. } => "Gagal membaca atau menjalankan: $path",
+        std.sys.IoError { path, .. } => t("Gagal membaca atau menjalankan: $path", "Could not read or run: $path"),
     }
     shot
 }

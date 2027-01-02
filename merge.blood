@@ -20,23 +20,23 @@ pub enum Merged {
 pub fn commit_task(tree: Worktree, task: str) -> str needs { std.sys.Process } fails { std.sys.IoError, GitError } {
     let _ = git(tree.path, ["add", "--all"])?
     if git(tree.path, ["status", "--porcelain"])? != "" {
-        let _ = git(tree.path, ["commit", "--quiet", "-m", "Tugas $task"])?
+        let _ = git(tree.path, ["commit", "--quiet", "-m", "Crossmatch: $task"])?
     }
     git(tree.path, ["rev-parse", "HEAD"])?.trim()
 }
 
 /// Menampilkan isi `commit` dan meminta pengguna mengetik nama tugasnya. `.None` jika jawabannya
 /// lain atau masukannya bukan terminal, jadi skrip dan agent tidak bisa menyetujui lewat pipa.
-pub fn ask_approval(repo: str, tree: Worktree, task: str, commit: str) -> Option<Approval> needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, GitError } {
+pub fn ask_approval(english: bool, repo: str, tree: Worktree, task: str, commit: str) -> Option<Approval> needs { std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, GitError } {
     let range = "${tree.base}..$commit"
     let diff = git(repo, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--stat", "--patch", range])?
     std.sys.Stdio.write_out(printable(diff))?
     if !std.sys.Stdio.is_tty(0) {
-        std.sys.Stdio.eprintln("persetujuan hanya bisa diberikan lewat terminal")
+        std.sys.Stdio.eprintln(in_lang(t("persetujuan hanya bisa diberikan lewat terminal", "approval can only be given in a terminal"), english))
         return .None
     }
     let target = current_branch(repo)?
-    std.sys.Stdio.write_out("\nKetik $task untuk menggabungkan perubahan di atas ke $target: ")?
+    std.sys.Stdio.write_out(in_lang(t("\nKetik $task untuk menggabungkan perubahan di atas ke $target: ", "\nType $task to merge the changes above into $target: "), english))?
     let input = std.bytes.Bytes.new()
     while !std.text.from_utf8_lossy(input.view_of()).contains("\n") {
         if std.sys.Stdio.read_in(mut input)? == 0 { break }
@@ -68,7 +68,7 @@ pub fn review_task(repo: str, task: str) -> Option<Review> needs { std.sys.Proce
 /// Izin setelah pengguna menekan tombol gabung pada `review`. Gagal jika branch aktif sudah
 /// berganti sejak isinya ditampilkan.
 pub fn approve_review(repo: str, review: Review) -> Approval needs { std.sys.Process } fails { std.sys.IoError, GitError } {
-    if current_branch(repo)? != review.target { fail GitError { message: "branch aktif sudah berganti; tinjau lagi" } }
+    if current_branch(repo)? != review.target { fail GitError { message: t("branch aktif sudah berganti; tinjau lagi", "the current branch has changed; review again") } }
     Approval { commit: review.commit.clone(), task: review.task.clone() }
 }
 
@@ -81,9 +81,9 @@ pub fn current_branch(repo: str) -> str needs { std.sys.Process } fails { std.sy
 /// seperti semula.
 pub fn merge_approved(repo: str, approval: Approval) -> Merged needs { std.sys.Process } fails { std.sys.IoError, GitError } {
     if git(repo, ["status", "--porcelain", "--untracked-files=no"])? != "" {
-        fail GitError { message: "folder utama punya perubahan yang belum di-commit" }
+        fail GitError { message: t("folder utama punya perubahan yang belum di-commit", "the main folder has uncommitted changes") }
     }
-    let message = "Gabung tugas ${approval.task}"
+    let message = "Merge ${approval.task} (Crossmatch)"
     try {
         let _ = git(repo, ["merge", "--quiet", "--no-ff", "-m", message, approval.commit.clone()])?
         return .Done

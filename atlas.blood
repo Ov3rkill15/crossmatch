@@ -103,7 +103,7 @@ priv fn compiler_ties(repo: str, env: Option<Vec<str>>, files: Vec<str>, at: Map
             let _ = home.insert(name.clone(), at.get(file) ?? 0)
             names.push(name)
         }
-    } catch { std.json.Bad { .. } => return "Daftar simbol dari compiler tidak bisa dibaca." }
+    } catch { std.json.Bad { .. } => return t("Daftar simbol dari compiler tidak bisa dibaca.", "The compiler's symbol list cannot be read.") }
     let from: u64 = 0
     while from < names.len() {
         let to = std.num.min(names.len(), from + NAMES_PER_CALL)
@@ -125,7 +125,7 @@ priv fn compiler_ties(repo: str, env: Option<Vec<str>>, files: Vec<str>, at: Map
                     if at.contains(file) && home.contains(name) { tie(mut ties, at.get(file) ?? 0, home.get(name) ?? 0) }
                 }
             }
-        } catch { std.json.Bad { .. } => return "Hubungan dari compiler tidak bisa dibaca." }
+        } catch { std.json.Bad { .. } => return t("Hubungan dari compiler tidak bisa dibaca.", "The compiler's relations cannot be read.") }
     }
     ""
 }
@@ -139,7 +139,7 @@ priv fn ask_blood(repo: str, env: Option<Vec<str>>, args: Vec<str>) -> (str, str
     cmd.stderr = .Capture
     let out = std.sys.Process.run_status(cmd)?
     if out.status == (std.sys.Exit.Code { code: 0 }) { return (out.stdout, "") }
-    ("", "Compiler belum bisa membaca hubungan kode ini. ${clip(printable("${out.stderr}${out.stdout}").trim(), 160)}")
+    ("", "${t("Compiler belum bisa membaca hubungan kode ini.", "The compiler cannot read how this code relates yet.")} ${clip(printable("${out.stderr}${out.stdout}").trim(), 160)}")
 }
 
 /// Nama yang diimpor `text`, seperti tertulis di berkasnya.

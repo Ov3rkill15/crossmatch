@@ -8,7 +8,7 @@ priv const MARK: str = ".crossmatch/pindah"
 /// Memindahkan `.aorta` milik `repo` jika ada dan belum dipindahkan.
 pub fn adopt_repo(repo: str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, GitError } {
     if !std.sys.Fs.exists(std.path.join(repo, ".crossmatch"))? && std.sys.Fs.exists(std.path.join(repo, ".aorta"))? && old_running()? {
-        fail GitError { message: "Tutup dulu jendela Aorta yang lama, supaya riwayat proyek ini bisa dipindahkan." }
+        fail GitError { message: t("Tutup dulu jendela Aorta yang lama, supaya riwayat proyek ini bisa dipindahkan.", "Close the old Aorta window first, so this project's history can be moved.") }
     }
     carry_repo(repo)?
 }
@@ -20,7 +20,7 @@ pub fn carry_repo(repo: str) needs { std.sys.Process, std.sys.Fs } fails { std.s
     if !std.sys.Fs.exists(fresh)? {
         let old = std.path.join(repo, ".aorta")
         if !std.sys.Fs.exists(old)? { return }
-        if used(old)? { fail GitError { message: "Masih ada program yang bekerja di dalam $old. Hentikan dulu, lalu coba lagi." } }
+        if used(old)? { fail GitError { message: t("Masih ada program yang bekerja di dalam $old. Hentikan dulu, lalu coba lagi.", "A program is still working inside $old. Stop it first, then try again.") } }
         std.sys.write_text(std.path.join(old, "pindah"), "mulai")?
         std.sys.Fs.rename(old, fresh)?
     }

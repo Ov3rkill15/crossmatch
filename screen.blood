@@ -20,6 +20,7 @@ struct Screen {
     selected: u64,
     /// Pengguna meminta tugas terpilih digabung.
     merge: bool,
+    english: bool,
 }
 
 /// Tugas yang boleh diminta untuk digabung: worktree-nya ada dan berisi perubahan.
@@ -36,15 +37,15 @@ fn draw(s: Screen, mut v: tui.View<Msg>) {
         v.text("Crossmatch", .{ bold: true })
         v.row(tui.Box { width: .Fill, height: .Fill, gap: 2 }) { mut v =>
             v.scroll("tugas", tui.Scroll { width: .Percent(35), height: .Fill }) { mut v =>
-                if s.entries.is_empty() { v.text("Belum ada tugas", .{ dim: true }) }
+                if s.entries.is_empty() { v.text(in_lang(t("Belum ada tugas", "No tasks yet"), s.english), .{ dim: true }) }
                 for i in 0..s.entries.len() { v.button("t$i", s.entries[i].label, .Open { index: i }) }
             }
             v.scroll("diff", tui.Scroll { width: .Fill, height: .Fill }) { mut v =>
                 if s.selected < s.entries.len() {
                     match s.entries[s.selected].diff {
-                        .None => v.text("Worktree sudah dihapus", .{ dim: true }),
+                        .None => v.text(in_lang(t("Worktree sudah dihapus", "The worktree was deleted"), s.english), .{ dim: true }),
                         .Some(lines) => {
-                            if lines.is_empty() { v.text("Tidak ada perubahan", .{ dim: true }) }
+                            if lines.is_empty() { v.text(in_lang(t("Tidak ada perubahan", "No changes"), s.english), .{ dim: true }) }
                             for line in lines { v.text(line) }
                         }
                     }
@@ -52,8 +53,8 @@ fn draw(s: Screen, mut v: tui.View<Msg>) {
             }
         }
         v.row(tui.Box { gap: 2 }) { mut v =>
-            if mergeable(s) { v.button("gabung", "Gabung...", .Merge) }
-            v.text("Tab pindah, Enter pilih, q keluar", .{ dim: true })
+            if mergeable(s) { v.button("gabung", in_lang(t("Gabung...", "Merge..."), s.english), .Merge) }
+            v.text(in_lang(t("Tab pindah, Enter pilih, q keluar", "Tab moves, Enter selects, q quits"), s.english), .{ dim: true })
         }
     }
 }
@@ -73,8 +74,8 @@ fn update(mut s: Screen, msg: Msg) -> tui.Action {
 
 /// Menampilkan `entries` sampai pengguna keluar. Mengembalikan tugas yang ingin digabung;
 /// persetujuannya tetap diminta terpisah lewat `ask_approval`.
-pub fn show_tasks(move entries: Vec<Entry>) -> Option<str> needs { std.os.Libc, std.os.ExitCleanup, std.sys.Env, terminal.HostSys, terminal.TermWakeCtlSys } {
-    let s = Screen { entries: move entries, selected: 0, merge: false }
+pub fn show_tasks(move entries: Vec<Entry>, english: bool) -> Option<str> needs { std.os.Libc, std.os.ExitCleanup, std.sys.Env, terminal.HostSys, terminal.TermWakeCtlSys } {
+    let s = Screen { entries: move entries, selected: 0, merge: false, english }
     let config = tui.RunConfig { title: "Crossmatch" }
     let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
     let wake = terminal.WakeChannel.open()

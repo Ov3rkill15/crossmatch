@@ -131,13 +131,25 @@ pub fn new_pane(repo: str) -> Pane {
 @derive(Eq, Copy)
 pub enum Menu { Closed, Agents, Templates }
 
-/// Contoh perintah di menu "/".
-pub const TEMPLATES: [(str, str); 4] = [
-    ("Bagi tugas ke semua agent", "@claude tulis fiturnya, @codex buat tesnya, @agy tinjau hasilnya: "),
-    ("Minta tinjauan", "@agy tinjau perubahan terakhir"),
-    ("Perbaiki tes yang gagal", "@codex perbaiki tes yang gagal"),
-    ("Jelaskan perubahan ini", "@claude jelaskan perubahan ini dengan singkat"),
-]
+/// Contoh perintah di menu "/": nama dan isinya.
+pub fn templates(english: bool) -> Vec<(str, str)> {
+    if english {
+        [
+            ("Split the work between all agents", "@claude write the feature, @codex write its tests, @agy review the result: "),
+            ("Ask for a review", "@agy review the latest changes"),
+            ("Fix the failing tests", "@codex fix the failing tests"),
+            ("Explain these changes", "@claude briefly explain these changes"),
+        ]
+    } else {
+        [
+            ("Bagi tugas ke semua agent", "@claude tulis fiturnya, @codex buat tesnya, @agy tinjau hasilnya: "),
+            ("Minta tinjauan", "@agy tinjau perubahan terakhir"),
+            ("Perbaiki tes yang gagal", "@codex perbaiki tes yang gagal"),
+            ("Jelaskan perubahan ini", "@claude jelaskan perubahan ini dengan singkat"),
+        ]
+    }
+}
+pub const TEMPLATE_COUNT: u64 = 4
 
 pub const AGENTS: [Agent; 3] = [.Claude, .Codex, .Antigravity]
 
@@ -190,31 +202,34 @@ pub struct Choice { label: str, act: Act }
 /// Perintah yang cocok dengan pencarian, lalu chat yang judulnya cocok.
 pub fn choices(s: Pane) -> Vec<Choice> {
     let all: Vec<Choice> = [
-        Choice { label: "Chat baru", act: .Send { request: .Open { chat: .None } } },
-        Choice { label: "Gabungkan semua agent dalam satu chat", act: .Merged { on: true } },
-        Choice { label: "Pisahkan agent per kolom", act: .Merged { on: false } },
-        Choice { label: "Buka memori bersama", act: .Panel { tab: .Notes } },
-        Choice { label: "Tambah catatan memori", act: .EditNote { id: 0, text: "" } },
-        Choice { label: "Lihat perubahan", act: .Panel { tab: .Changes } },
-        Choice { label: "Pilih model dan lihat pemakaian", act: .Panel { tab: .Crew } },
-        Choice { label: "Buka peta kode", act: .Map { on: true } },
-        Choice { label: "Tambah proyek", act: .Send { request: .AddProject } },
+        Choice { label: t("Chat baru", "New chat"), act: .Send { request: .Open { chat: .None } } },
+        Choice { label: t("Gabungkan semua agent dalam satu chat", "Show all agents in one chat"), act: .Merged { on: true } },
+        Choice { label: t("Pisahkan agent per kolom", "Show agents side by side"), act: .Merged { on: false } },
+        Choice { label: t("Buka memori bersama", "Open shared memory"), act: .Panel { tab: .Notes } },
+        Choice { label: t("Tambah catatan memori", "Add a memory note"), act: .EditNote { id: 0, text: "" } },
+        Choice { label: t("Lihat perubahan", "Show changes"), act: .Panel { tab: .Changes } },
+        Choice { label: t("Pilih model dan lihat pemakaian", "Choose models and see usage"), act: .Panel { tab: .Crew } },
+        Choice { label: t("Buka peta kode", "Open the code map"), act: .Map { on: true } },
+        Choice { label: t("Tambah proyek", "Add project"), act: .Send { request: .AddProject } },
     ]
-    all.push(Choice { label: "Browser: bagikan halaman", act: .Panel { tab: .Browser } })
-    if !s.board.plain { all.push(Choice { label: "Pratinjau halaman web", act: .Panel { tab: .Preview } }) }
-    if !s.board.plain { all.push(Choice { label: "Atur pemeriksaan kecocokan", act: .Panel { tab: .Fits } }) }
-    for a in AGENTS { all.push(Choice { label: "Persona ${agent_label(agent_name(a))}", act: .EditPersona { agent: a } }) }
+    all.push(Choice { label: t("Browser: bagikan halaman", "Browser: share a page"), act: .Panel { tab: .Browser } })
+    if !s.board.plain { all.push(Choice { label: t("Pratinjau halaman web", "Preview the web page"), act: .Panel { tab: .Preview } }) }
+    if !s.board.plain { all.push(Choice { label: t("Atur pemeriksaan kecocokan", "Set up the fit check"), act: .Panel { tab: .Fits } }) }
+    for a in AGENTS { all.push(Choice { label: t("Persona ${agent_label(agent_name(a))}", "${agent_label(agent_name(a))} persona"), act: .EditPersona { agent: a } }) }
     if s.board.detail is .Some(d) {
-        all.push(Choice { label: "Hentikan agent di chat ini", act: .Send { request: .Stop { chat: .Some(d.task.clone()) } } })
+        all.push(Choice { label: t("Hentikan agent di chat ini", "Stop the agents in this chat"), act: .Send { request: .Stop { chat: .Some(d.task.clone()) } } })
     }
-    all.push(Choice { label: "Hentikan semua agent", act: .Send { request: .Stop { chat: .None } } })
+    all.push(Choice { label: t("Hentikan semua agent", "Stop all agents"), act: .Send { request: .Stop { chat: .None } } })
     for i in 0..s.board.places.len() {
         let p = s.board.places[i]
-        if p.repo != s.board.repo { all.push(Choice { label: if i == 0 { "Chat biasa tanpa proyek" } else { "Proyek: ${repo_name(p.repo)}" }, act: .Send { request: .Visit { repo: p.repo.clone() } } }) }
+        if p.repo != s.board.repo { all.push(Choice { label: if i == 0 { t("Chat biasa tanpa proyek", "Plain chat without a project") } else { t("Proyek: ${repo_name(p.repo)}", "Project: ${repo_name(p.repo)}") }, act: .Send { request: .Visit { repo: p.repo.clone() } } }) }
     }
     for c in s.board.chats { all.push(Choice { label: "Chat: ${c.title}", act: .Send { request: .Open { chat: .Some(c.task.clone()) } } }) }
+    let english = s.faces.english
+    all.push(Choice { label: "Bahasa Indonesia", act: .Send { request: .UseEnglish { on: false } } })
+    all.push(Choice { label: "English", act: .Send { request: .UseEnglish { on: true } } })
     let q = std.text.lower((s.query.clone() ?? "").trim())
-    let out: Vec<Choice> = [ Choice { label: c.label.clone(), act: c.act.clone() } for c in all if std.text.lower(c.label).contains(q) ]
+    let out: Vec<Choice> = [ Choice { label: in_lang(c.label, english), act: c.act.clone() } for c in all if std.text.lower(in_lang(c.label, english)).contains(q) ]
     out.truncate(std.num.min(out.len(), 9))
     out
 }
@@ -432,7 +447,7 @@ priv fn pick(mut s: Pane, index: u64) -> Vec<Todo> {
     match menu_of(s) {
         .Closed => [],
         .Templates => {
-            if index < TEMPLATES.len() { set_draft(mut s.draft, TEMPLATES[index].1) }
+            if index < TEMPLATE_COUNT { set_draft(mut s.draft, templates(s.faces.english)[index].1) }
             [.Focus]
         }
         .Agents => {
@@ -456,6 +471,10 @@ pub fn run_desk(data: str, repo: str) -> u8 needs { ui.WindowHost, Frame, Paint,
     let framed = Frame.prefer() == 0
     let zone = zone_now()
     let desk = new_desk(repo)
+    let english = load_english(data, locale_now())
+    desk.english.store(english, .Release)
+    // Dicatat, supaya pembukaan berikutnya tidak menebak lagi.
+    let _ = save_english(data, english) ?? ()
     let code: u8 = 0
     scope {
         let clerk = fork { serve_desk(desk, data, repo, queue) }
@@ -480,7 +499,7 @@ pub fn run_desk(data: str, repo: str) -> u8 needs { ui.WindowHost, Frame, Paint,
     }
     release_desk(move desk)
     signals.close()?
-    if code == 2 { std.sys.Stdio.eprintln("jendela tidak bisa dibuka; lihat bagian aplikasi desktop di README") }
+    if code == 2 { std.sys.Stdio.eprintln(in_lang(t("jendela tidak bisa dibuka; lihat bagian aplikasi desktop di README", "the window cannot be opened; see the desktop app section in the README"), english)) }
     code
 }
 
@@ -507,6 +526,7 @@ priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: s
     if paths.all({ p => std.sys.Fs.exists(p) ?? false }) {
         for i in 0..paths.len() { r.font(ui.FACE_USER + i.to_u8(), paths[i]) }
         pane.faces = Faces { regular: ui.FACE_USER, semi: ui.FACE_USER + 1, mono: ui.FACE_USER + 2 }
+        pane.faces.english = desk.english.load(.Acquire)
     }
     pane.zone = zone
     let todo: Vec<Todo> = [.Focus]
@@ -530,6 +550,11 @@ priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: s
             }
             pane.board = b
             if opened { let _ = load_emoji(mut pane.art, pane.board, r.window_handle(ui.app.MAIN)) }
+            r.invalidate_all()
+        }
+        let english = desk.english.load(.Acquire)
+        if english != pane.faces.english {
+            pane.faces.english = english
             r.invalidate_all()
         }
         let want = look_of(pane)
@@ -583,7 +608,7 @@ priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: s
             pane.now = wall
             r.invalidate_all()
         }
-        let more = r.next(mut pane, { s, mut sh => sh.window_with(ui.app.MAIN, if s.board.plain { "Crossmatch - chat biasa" } else { "Crossmatch - ${repo_name(s.board.repo)}" }, window_spec(!framed || opened)) }, { _w, s, mut v => draw_pane(s, mut v) }, { mut s, move act, mut cmds =>
+        let more = r.next(mut pane, { s, mut sh => sh.window_with(ui.app.MAIN, if s.board.plain { tr(s.faces, "Crossmatch - chat biasa", "Crossmatch - plain chat") } else { "Crossmatch - ${repo_name(s.board.repo)}" }, window_spec(!framed || opened)) }, { _w, s, mut v => draw_pane(s, mut v) }, { mut s, move act, mut cmds =>
             for t in react(mut s, move act) { plan(mut cmds, t, mut todo) }
         })
         if !opened && !r.is_open(ui.app.MAIN) { return if more { 2 } else { 0 } }

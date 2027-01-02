@@ -57,6 +57,8 @@ pub enum Request {
     OpenPage { look: Look },
     /// Menyimpan persona `agent` di proyek `repo`; kosong berarti dihapus.
     SetPersona { repo: str, agent: Agent, text: str },
+    /// Mengganti bahasa tampilan.
+    UseEnglish { on: bool },
 }
 
 /// Satu proyek di daftar.
@@ -194,6 +196,8 @@ pub struct Desk {
     /// Pengguna menekan "Bagikan halaman ini", dan hasilnya.
     sharing: std.sync.Atomic<bool>,
     shared: std.sync.Mutex<Shared>,
+    /// Tampilannya berbahasa Inggris.
+    english: std.sync.Atomic<bool>,
 }
 
 /// Meja kosong untuk `repo`.
@@ -212,12 +216,13 @@ pub fn new_desk(repo: str) -> Desk {
         shot: std.sync.Mutex.new(no_shot()),
         sharing: std.sync.Atomic.new(false),
         shared: std.sync.Mutex.new(nothing_shared()),
+        english: std.sync.Atomic.new(false),
     }
 }
 
 /// Melepas `desk` setelah juru tulis dan semua pekerja selesai.
 pub fn release_desk(move desk: Desk) {
-    let Desk { inbox, works, errands, board, watched, stopped, closing: _, alerts, focused: _, look, shot, sharing: _, shared } = move desk
+    let Desk { inbox, works, errands, board, watched, stopped, closing: _, alerts, focused: _, look, shot, sharing: _, shared, english: _ } = move desk
     std.sync.Channel.release(move inbox)
     std.sync.Channel.release(move works)
     std.sync.Channel.release(move errands)
@@ -253,7 +258,7 @@ pub fn work(desk: Desk) needs { std.sys.Process, std.sys.Clock } {
             })?
             (status_text(run.end), agent_output(final_answer(job.agent, run)))
         } catch {
-            e => ("gagal", "gagal dijalankan: ${e.path}"),
+            e => ("gagal", t("gagal dijalankan: ${e.path}", "could not run: ${e.path}")),
         }
         let _ = desk.inbox.try_send(.Ended { ticket, used: .Some(job.agent), status, output })
     }
@@ -269,24 +274,24 @@ pub fn run_errands(desk: Desk, data: str, zone: i64) needs { std.sys.Process, st
             .Chart { room, repo, env, notes } => {
                 let atlas = try { chart(repo, env, notes)? } catch {
                     GitError { message } => Atlas { spots: [], ties: [], left_out: 0, problem: message },
-                    std.sys.IoError { path, .. } => Atlas { spots: [], ties: [], left_out: 0, problem: "Tidak bisa menjalankan $path" },
+                    std.sys.IoError { path, .. } => Atlas { spots: [], ties: [], left_out: 0, problem: t("Tidak bisa menjalankan $path", "Cannot run $path") },
                 }
                 let _ = desk.inbox.try_send(.Charted { room, atlas })
             }
             .OpenPage { look } => open_page(look, { => desk.closing.load(.Acquire) }) catch {
-                std.sys.IoError { path, .. } => { let _ = desk.inbox.try_send(.Trouble { text: "gagal menjalankan $path" }) }
+                std.sys.IoError { path, .. } => { let _ = desk.inbox.try_send(.Trouble { text: t("gagal menjalankan $path", "could not run $path") }) }
             },
             .OpenBrowser => {
-                let problem = open_browser({ => desk.closing.load(.Acquire) }) catch { std.sys.IoError { path, .. } => "gagal menjalankan $path" }
+                let problem = open_browser({ => desk.closing.load(.Acquire) }) catch { std.sys.IoError { path, .. } => t("gagal menjalankan $path", "could not run $path") }
                 if !problem.is_empty() { let _ = desk.inbox.try_send(.Trouble { text: problem }) }
             }
             .PickProject => {
                 let problem = try {
-                    if pick_project({ => desk.closing.load(.Acquire) })? is .Some(repo) { ask(desk, .Visit { repo }) }
+                    if pick_project(desk.english.load(.Acquire), { => desk.closing.load(.Acquire) })? is .Some(repo) { ask(desk, .Visit { repo }) }
                     ""
                 } catch {
                     GitError { message } => message,
-                    std.sys.IoError { path, .. } => "gagal menjalankan $path",
+                    std.sys.IoError { path, .. } => t("gagal menjalankan $path", "could not run $path"),
                 }
                 if !problem.is_empty() { let _ = desk.inbox.try_send(.Trouble { text: problem }) }
             }
@@ -360,7 +365,7 @@ pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { s
     let _ = std.sys.Fs.make_dir_all(plain_folder(data)) ?? ()
     for a in crews_to_check(.None) { let _ = desk.errands.try_send(.Check { agent: a }) }
     visit(desk, mut c, repo)
-    if queue.bypassed { tell(desk, "Peringatan: $QUEUE_BYPASSED") }
+    if queue.bypassed { tell(desk, t("Peringatan: ${queue_bypassed()}", "Warning: ${queue_bypassed()}")) }
     loop {
         let event = desk.inbox.recv() catch {
             std.sync.ChannelClosed {} => {
@@ -388,7 +393,7 @@ pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { s
                 c.rooms[room].atlas = .Some(atlas)
                 publish(desk, c)
             }
-            .Trouble { text } => tell(desk, printable(text)),
+            .Trouble { text } => tell(desk, legible(text)),
             .Ask { request: .Visit { repo: to } } => visit(desk, mut c, to),
             .Ask { request: .AddProject } => { let _ = desk.errands.try_send(.PickProject) }
             .Ask { request: .Chart } => {
@@ -399,7 +404,7 @@ pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { s
                 let at = c.shown
                 if c.rooms[at].plain { continue }
                 let repo = c.rooms[at].repo.clone()
-                save_check(c.data, repo, command) catch { std.sys.IoError { path, .. } => tell(desk, "Perintah pemeriksaan tidak tersimpan: $path") }
+                save_check(c.data, repo, command) catch { std.sys.IoError { path, .. } => tell(desk, t("Perintah pemeriksaan tidak tersimpan: $path", "The check command was not saved: $path")) }
                 c.rooms[at].check = load_check(c.data, repo)
                 c.rooms[at].fit = .None
                 c.rooms[at].turns += 1
@@ -412,19 +417,24 @@ pub fn serve_desk(desk: Desk, data: str, repo: str, queue: AgentQueue) needs { s
             .Ask { request: .SetPage { page } } => {
                 let at = c.shown
                 let repo = c.rooms[at].repo.clone()
-                save_setting(c.data, PAGES, repo, page) catch { std.sys.IoError { path, .. } => tell(desk, "Halaman pratinjau tidak tersimpan: $path") }
+                save_setting(c.data, PAGES, repo, page) catch { std.sys.IoError { path, .. } => tell(desk, t("Halaman pratinjau tidak tersimpan: $path", "The preview page was not saved: $path")) }
                 c.rooms[at].page = load_setting(c.data, PAGES, repo)
                 publish(desk, c)
             }
             .Ask { request: .SetPersona { repo: to, agent, text } } => {
-                save_persona(c.data, to, agent, text) catch { std.sys.IoError { path, .. } => tell(desk, "Persona tidak tersimpan: $path") }
+                save_persona(c.data, to, agent, text) catch { std.sys.IoError { path, .. } => tell(desk, t("Persona tidak tersimpan: $path", "The persona was not saved: $path")) }
                 for i in 0..c.rooms.len() { if c.rooms[i].repo == to { c.rooms[i].personas = load_personas(c.data, to) } }
+                publish(desk, c)
+            }
+            .Ask { request: .UseEnglish { on } } => {
+                desk.english.store(on, .Release)
+                save_english(c.data, on) catch { std.sys.IoError { path, .. } => tell(desk, t("Pilihan bahasa tidak tersimpan: $path", "The language choice was not saved: $path")) }
                 publish(desk, c)
             }
             .Ask { request: .CheckUsage } => for a in AGENTS { let _ = desk.errands.try_send(.Check { agent: a }) },
             .Ask { request: .UseModel { agent, model } } => {
                 for i in 0..c.crews.len() { if c.crews[i].agent == agent { c.crews[i].model = model.clone() } }
-                save_models(c.data, c.crews) catch { std.sys.IoError { path, .. } => tell(desk, "Pilihan model tidak tersimpan: $path") }
+                save_models(c.data, c.crews) catch { std.sys.IoError { path, .. } => tell(desk, t("Pilihan model tidak tersimpan: $path", "The model choice was not saved: $path")) }
                 publish(desk, c)
             }
             .Began { ticket } => attend(desk, mut c, ticket.room, .Some(.Began { ticket })),
@@ -461,7 +471,7 @@ priv fn ending(c: Room, id: i64, status: str) -> Option<Alert> {
     for b in c.busy {
         if b.id != id { continue }
         if c.waiting.any({ w => w.task == b.task }) { return .None }
-        return alert_for(agent_name(b.agent), status, plain_text(printable(b.text)), if c.plain { "Chat biasa" } else { repo_name(c.repo) })
+        return alert_for(agent_name(b.agent), status, plain_text(printable(b.text)), if c.plain { t("Chat biasa", "Plain chat") } else { repo_name(c.repo) })
     }
     .None
 }
@@ -487,9 +497,9 @@ priv fn visit(desk: Desk, mut c: Clerk, repo: str) needs { std.sys.Process, std.
 /// Mengerjakan `event` untuk proyek ke-`at` dengan riwayatnya terbuka.
 priv fn attend(desk: Desk, mut c: Clerk, at: u64, move event: Option<Event>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     try { with_room(desk, mut c, at, move event)? } catch {
-        GitError { message } => tell(desk, printable(message)),
-        std.sys.IoError { path, .. } => tell(desk, "Gagal membaca atau menjalankan: $path"),
-        e => tell(desk, "Riwayat: ${std.text.show(e)}"),
+        GitError { message } => tell(desk, legible(message)),
+        std.sys.IoError { path, .. } => tell(desk, t("Gagal membaca atau menjalankan: $path", "Could not read or run: $path")),
+        e => tell(desk, t("Riwayat: ${std.text.show(e)}", "History: ${std.text.show(e)}")),
     }
     publish(desk, c)
 }
@@ -513,9 +523,9 @@ priv fn with_room(desk: Desk, mut c: Clerk, at: u64, move event: Option<Event>) 
         close_lost()?
         if move event is .Some(e) {
             try { handle(desk, mut c.rooms[at], move e, crews)? } catch {
-                GitError { message } => c.rooms[at].notice = printable(message),
-                std.sys.IoError { path, .. } => c.rooms[at].notice = "Gagal membaca atau menjalankan: $path",
-                e => c.rooms[at].notice = "Riwayat: ${std.text.show(e)}",
+                GitError { message } => c.rooms[at].notice = legible(message),
+                std.sys.IoError { path, .. } => c.rooms[at].notice = t("Gagal membaca atau menjalankan: $path", "Could not read or run: $path"),
+                e => c.rooms[at].notice = t("Riwayat: ${std.text.show(e)}", "History: ${std.text.show(e)}"),
             }
         }
         dispatch(desk, mut c.rooms[at], queue, crews)?
@@ -621,7 +631,7 @@ priv fn dispatch(desk: Desk, mut c: Room, queue: AgentQueue, crews: Vec<Crew>) n
             let before = if c.plain { "" } else { snapshot(open_worktree(c.repo, w.task)?)? }
             // Halaman yang dibagikan berisi tulisan orang lain, jadi giliran itu tidak boleh mengubah apa pun.
             let access: Access = if c.plain || !w.page.file.is_empty() { .Read } else { .Edit }
-            let cmd = streaming(w.agent, agent_command(w.agent, access, w.model, prompt_for(w, c.plain, persona_of(c.personas, w.agent), if c.plain { "" } else { notice_for(c.repo, w.task) })?, folder_of(c, w.task)))
+            let cmd = streaming(w.agent, agent_command(w.agent, access, w.model, prompt_for(desk.english.load(.Acquire), w, c.plain, persona_of(c.personas, w.agent), if c.plain { "" } else { notice_for(c.repo, w.task) })?, folder_of(c, w.task)))
             cmd = seeing(w.agent, cmd, w.page)
             cmd.env = queue.env.clone()
             if !c.plain && queue.env is .Some(env) {
@@ -633,8 +643,8 @@ priv fn dispatch(desk: Desk, mut c: Room, queue: AgentQueue, crews: Vec<Crew>) n
             let _ = desk.works.try_send(Work { ticket: Ticket { room: c.index, id: w.id }, agent: w.agent, cmd, limit_ns: TURN_LIMIT_NS })
             ""
         } catch {
-            GitError { message } => printable(message),
-            std.sys.IoError { path, .. } => "gagal membaca $path",
+            GitError { message } => legible(message),
+            std.sys.IoError { path, .. } => t("gagal membaca $path", "could not read $path"),
             e => std.text.show(e),
         }
         if !problem.is_empty() {
@@ -668,7 +678,7 @@ priv fn notice_for(repo: str, task: str) -> str needs { std.sys.Fs } {
 }
 
 /// Perintah untuk `w`, dengan memori dan jawaban yang sudah ada saat ini.
-priv fn prompt_for(w: Waiting, plain: bool, persona: str, clash: str) -> str needs { sql.Db } fails { sql.Error } {
+priv fn prompt_for(english: bool, w: Waiting, plain: bool, persona: str, clash: str) -> str needs { sql.Db } fails { sql.Error } {
     let history: Vec<Said> = []
     let last: i64 = 0
     let rows = recent_turns(HISTORY)?
@@ -677,17 +687,17 @@ priv fn prompt_for(w: Waiting, plain: bool, persona: str, clash: str) -> str nee
     for r in rows { if r.id == w.id { current = r.message } }
     for r in rows {
         if r.task != w.task || r.id >= w.id { continue }
-        if r.message != last && r.message != current { history.push(Said { who: "Pengguna", text: r.prompt.clone() }) }
+        if r.message != last && r.message != current { history.push(Said { who: t("Pengguna", "User"), text: r.prompt.clone() }) }
         last = r.message
         let (text, _) = split_proposals(output_of(r.id)? ?? "")
-        history.push(Said { who: agent_label(r.agent), text: if text.is_empty() { "(${r.status})" } else { text } })
+        history.push(Said { who: agent_label(r.agent), text: if text.is_empty() { "(${status_word(r.status)})" } else { text } })
     }
-    chat_prompt(w.agent, plain, persona, clash, w.page, [ n.text.clone() for n in all_notes()? ], history, w.text)
+    chat_prompt(english, w.agent, plain, persona, clash, w.page, [ n.text.clone() for n in all_notes()? ], history, w.text)
 }
 
 /// Mencatat pesan untuk tiap agent dan menyiapkan folder kerja chat itu.
 priv fn send(mut c: Room, chat: Option<str>, text: str, agents: Vec<Agent>, page: Page, crews: Vec<Crew>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
-    if text.trim().is_empty() || agents.is_empty() { fail GitError { message: "tulis pesannya dulu" } }
+    if text.trim().is_empty() || agents.is_empty() { fail GitError { message: t("tulis pesannya dulu", "write a message first") } }
     let task = match chat {
         .Some(t) => t.clone(),
         .None => {
@@ -698,7 +708,7 @@ priv fn send(mut c: Room, chat: Option<str>, text: str, agents: Vec<Agent>, page
     }
     for r in recent_turns(HISTORY)? {
         if r.task == task && r.ended_at is .None && !c.active.contains(r.id) {
-            fail GitError { message: "chat ini sedang dikerjakan oleh Crossmatch lain" }
+            fail GitError { message: t("chat ini sedang dikerjakan oleh Crossmatch lain", "another Crossmatch is working on this chat") }
         }
     }
     if !c.plain && !std.sys.Fs.exists(worktree_path(c.repo, task))? { let _ = create_worktree(c.repo, task)? }
@@ -720,7 +730,7 @@ priv fn send(mut c: Room, chat: Option<str>, text: str, agents: Vec<Agent>, page
 priv fn answer(desk: Desk, mut c: Room, move request: Request, crews: Vec<Crew>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, sql.Db } fails { std.sys.IoError, GitError, sql.Error } {
     match move request {
         .Send { chat, text, agents } => send(mut c, chat, text, agents, Page { file: "", title: "" }, crews)?,
-        .SendPage { chat, text, agents, page } => send(mut c, chat, with_page(text, page), agents, page, crews)?,
+        .SendPage { chat, text, agents, page } => send(mut c, chat, with_page(text, page, desk.english.load(.Acquire)), agents, page, crews)?,
         .Open { chat } => {
             c.opened = chat
             c.review = .None
@@ -741,18 +751,18 @@ priv fn answer(desk: Desk, mut c: Room, move request: Request, crews: Vec<Crew>)
             c.review = .None
             idle(c, task)?
             c.review = review_task(c.repo, task)?
-            if c.review is .None { c.notice = "Tidak ada perubahan untuk digabung" }
+            if c.review is .None { c.notice = t("Tidak ada perubahan untuk digabung", "There is nothing to merge") }
         }
         .Merge { commit } => {
-            let .Some(review) = c.review.clone() else { fail GitError { message: "tinjau perubahannya dulu" } }
+            let .Some(review) = c.review.clone() else { fail GitError { message: t("tinjau perubahannya dulu", "review the changes first") } }
             c.review = .None
             if review.commit != commit || review.diff.lines().len() > MAX_DIFF_LINES {
-                fail GitError { message: "yang disetujui bukan yang ditampilkan; tinjau lagi" }
+                fail GitError { message: t("yang disetujui bukan yang ditampilkan; tinjau lagi", "what was approved is not what was shown; review again") }
             }
             idle(c, review.task)?
             match merge_approved(c.repo, approve_review(c.repo, review)?)? {
-                .Done => c.notice = "Perubahan digabung ke ${review.target}",
-                .Conflict { files } => c.notice = printable("Bentrok, tidak digabung: ${std.text.join(files, ", ")}"),
+                .Done => c.notice = t("Perubahan digabung ke ${review.target}", "Changes merged into ${review.target}"),
+                .Conflict { files } => c.notice = "${t("Bentrok, tidak digabung", "Conflict, not merged")}: ${printable(std.text.join(files, ", "))}",
             }
         }
         .Stop { chat } => {
@@ -762,12 +772,12 @@ priv fn answer(desk: Desk, mut c: Room, move request: Request, crews: Vec<Crew>)
                 desk.stopped.with { mut list => list.push(Ticket { room: c.index, id: b.id }) }
             }
         }
-        .Visit { .. } | .AddProject | .UseModel { .. } | .CheckUsage | .Chart | .SetCheck { .. } | .SetPersona { .. } | .SetPage { .. } | .OpenPage { .. } | .SharePage | .OpenBrowser | .ForgetPage { .. } => {}
+        .Visit { .. } | .AddProject | .UseModel { .. } | .CheckUsage | .Chart | .SetCheck { .. } | .SetPersona { .. } | .SetPage { .. } | .OpenPage { .. } | .SharePage | .OpenBrowser | .ForgetPage { .. } | .UseEnglish { .. } => {}
         .Remove { task } => {
             idle(c, task)?
             c.review = .None
             discard_worktree(c.repo, open_worktree(c.repo, task)?)?
-            c.notice = "Folder kerja chat ini dihapus"
+            c.notice = t("Folder kerja chat ini dihapus", "This chat's working folder was deleted")
         }
     }
 }
@@ -777,7 +787,7 @@ priv fn idle(c: Room, task: str) needs { sql.Db } fails { sql.Error, GitError } 
     for r in recent_turns(HISTORY)? {
         if r.task == task {
             if c.active.contains(r.id) || r.ended_at is .None {
-                fail GitError { message: "agent di chat ini masih bekerja" }
+                fail GitError { message: t("agent di chat ini masih bekerja", "agents are still working in this chat") }
             }
             return
         }

@@ -9,7 +9,7 @@ Crossmatch runs Claude Code, Codex, and Antigravity CLI side by side in one desk
 
 Compiler calls from all agents go through one queue. With three copies of a project running `blood check`, `blood test`, and `blood build` at the same time (without real agents), the queue lowered peak RAM from about 4.0 GiB to 1.5 GiB. The price is time: 87 seconds instead of 61. Measured with `bench/antrean.sh` on one computer, three rounds.
 
-Crossmatch is young, and Blood is pre-alpha. The interface is in Indonesian for now.
+Crossmatch is young, and Blood is pre-alpha. The interface is in English and Indonesian; switch in the title bar or with Ctrl+K.
 
 ## Install
 

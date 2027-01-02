@@ -20,9 +20,9 @@ test "persona disimpan per proyek dan per agent, termasuk baris barunya" {
 }
 
 test "persona hanya ada di perintah agent yang bersangkutan" {
-    let with = chat_prompt(.Claude, false, "Arsitek yang tegas", "", Page { file: "", title: "" }, [], [], "halo")
+    let with = chat_prompt(false, .Claude, false, "Arsitek yang tegas", "", Page { file: "", title: "" }, [], [], "halo")
     assert with.contains("## Persona") && with.contains("Arsitek yang tegas")
-    assert !chat_prompt(.Codex, false, "", "", Page { file: "", title: "" }, [], [], "halo").contains("## Persona")
+    assert !chat_prompt(false, .Codex, false, "", "", Page { file: "", title: "" }, [], [], "halo").contains("## Persona")
 }
 
 test "persona ditulis di kotak pesan tanpa menghilangkan pesan yang belum dikirim" {

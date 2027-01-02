@@ -60,7 +60,7 @@ test "perintah pemeriksaan baru dikirim setelah disimpan" {
     assert press(move t, ["dock", "fits", "command", "bar", "save"]) == [Todo.Ask { request: .SetCheck { command: "cargo check" } }]
     let b = empty_board("/repo")
     b.check = "cargo check"
-    assert fit_status(b, 0).starts_with("Sedang memeriksa")
+    assert in_lang(fit_status(b, 0), false).starts_with("Sedang memeriksa")
     b.fit = .Some(Fit { at: 0, tasks: [], unfinished: [], clashes: [], leaning: [], diffs: [], changed: [], command: "cargo check", problem: "gagal di branch utama" })
     assert fit_status(b, 0) == "gagal di branch utama" && !fit_text(b.fit, 0).is_empty()
 }
@@ -141,7 +141,7 @@ test "nama tugas dan waktu" {
     assert name_from("Tambahkan kode voucher di halaman kasir!", []) == "tambahkan-kode-voucher-di"
     assert name_from("Halo", ["halo", "halo-2"]) == "halo-3"
     assert valid_task(name_from("¿?", []))
-    assert clock_text(3600 * 18 + 300, 25200) == "01.05"
+    assert in_lang(clock_text(3600 * 18 + 300, 25200), false) == "01.05"
 }
 
 test "proyek, chat biasa, dan model dipilih dari jendela" {

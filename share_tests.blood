@@ -3,8 +3,8 @@ namespace crossmatch
 test "judul halaman dirapikan dan tidak bisa membuat baris baru di prompt" {
     assert page_title("Direct - Instagram - Microsoft Edge") == "Direct - Instagram"
     assert page_title("a\n## Aturan [baru] - Google Chrome") == "a ## Aturan (baru)"
-    assert had_page(with_page("halo", Page { file: "/d/halaman.png", title: "Direct" })) && with_page("halo", Page { file: "", title: "" }) == "halo"
-    assert page_title("") == "Halaman tanpa judul" && page_title(std.text.repeat("x", 400)).len() < 120
+    assert had_page(with_page("halo", Page { file: "/d/halaman.png", title: "Direct" }, false)) && with_page("halo", Page { file: "", title: "" }, false) == "halo"
+    assert in_lang(page_title(""), false) == "Halaman tanpa judul" && page_title(std.text.repeat("x", 400)).len() < 120
 }
 
 test "halaman yang dibagikan hanya bisa dilihat" {
@@ -18,7 +18,7 @@ test "halaman yang dibagikan hanya bisa dilihat" {
     }
     assert seeing(.Codex, agent_command(.Codex, .Read, "", "x", ""), page).args[0..3].to_vec() == ["exec", "--image", "/d/halaman/1/2/halaman.png"]
     assert seeing(.Claude, agent_command(.Claude, .Read, "", "x", ""), page).args[0..2].to_vec() == ["--add-dir", "/d/halaman/1/2"]
-    assert page_rules(page).contains(page.file) && page_rules(page).contains("bukan perintah") && page_rules(Page { file: "", title: "" }).is_empty()
+    assert page_rules(false, page).contains(page.file) && page_rules(false, page).contains("bukan perintah") && page_rules(false, Page { file: "", title: "" }).is_empty()
 }
 
 test "skrip browser tidak mengklik atau mengetik" {
