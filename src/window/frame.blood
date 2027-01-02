@@ -4,6 +4,7 @@ namespace crossmatch
 pub extern service Frame {
     fn prefer() -> i32 = "crossmatch_frame_prefer"
     fn strip() -> i32 = "crossmatch_frame_strip"
+    fn screen(side: i32) -> i32 = "crossmatch_frame_screen"
     fn minimize() -> i32 = "crossmatch_frame_minimize"
     fn maximize() -> i32 = "crossmatch_frame_maximize"
     fn maximized() -> i32 = "crossmatch_frame_maximized"

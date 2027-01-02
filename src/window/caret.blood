@@ -1,0 +1,95 @@
+/// Baris, kursor, dan seleksi di kotak pesan. Pustaka `ui` hanya menggambar kursor di kotak satu
+/// baris, jadi kotak pesan menyusun dan menggambar barisnya sendiri.
+namespace crossmatch
+
+/// Satu baris yang tampil: `text[from..to]`.
+@derive(Eq, Copy)
+pub struct Row { from: u64, to: u64 }
+
+/// Tinggi satu baris, jarak tulisan dari tepi kotak, dan baris terbanyak yang tampil sekaligus.
+pub const ROW_H: f32 = 21.0
+pub const FIELD_X: f32 = 8.0
+pub const FIELD_Y: f32 = 4.0
+pub const FIELD_SIZE: f32 = 15.0
+pub const MAX_ROWS: u64 = 7
+
+/// Membagi `text` menjadi baris selebar `width`, dipotong di spasi jika bisa. Selalu ada isinya.
+pub fn rows_of(text: str, width: f32, measure: |str| -> f32) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let from: u64 = 0
+    loop {
+        let end = from
+        while end < text.len() && text.byte(end) != '\n' { end += 1 }
+        let at = from
+        while at < end {
+            // Kata berikutnya, lalu spasi sesudahnya.
+            let word = at
+            while word < end && text.byte(word) != ' ' { word += 1 }
+            if measure(text[from..word].clone()) > width {
+                if at > from {
+                    out.push(Row { from, to: at })
+                    from = at
+                    continue
+                }
+                // Satu kata lebih lebar dari kotaknya.
+                let cut = std.text.next_grapheme(text, from)
+                while cut < word {
+                    let next = std.text.next_grapheme(text, cut)
+                    if measure(text[from..next].clone()) > width { break }
+                    cut = next
+                }
+                if cut < word {
+                    out.push(Row { from, to: cut })
+                    from = cut
+                    at = cut
+                    continue
+                }
+            }
+            while word < end && text.byte(word) == ' ' { word += 1 }
+            at = word
+        }
+        out.push(Row { from, to: end })
+        if end == text.len() { return out }
+        from = end + 1
+    }
+}
+
+/// Baris tempat posisi `at` berada.
+pub fn row_at(rows: Vec<Row>, at: u64) -> u64 {
+    let i = rows.len() - 1
+    while i > 0 && rows[i].from > at { i -= 1 }
+    i
+}
+
+/// Baris pertama yang tampil supaya baris kursor selalu terlihat.
+pub fn first_row(rows: Vec<Row>, at: u64) -> u64 {
+    if rows.len() <= MAX_ROWS { return 0 }
+    let here = row_at(rows, at)
+    std.num.min(if here > MAX_ROWS / 2 { here - MAX_ROWS / 2 } else { 0 }, rows.len() - MAX_ROWS)
+}
+
+/// Posisi di `row` yang paling dekat dengan `x`.
+pub fn offset_at(text: str, row: Row, x: f32, measure: |str| -> f32) -> u64 {
+    let at = row.from
+    let left: f32 = 0.0
+    while at < row.to {
+        let next = std.text.next_grapheme(text, at)
+        let right = measure(text[row.from..next].clone())
+        if x < (left + right) / 2.0 { return at }
+        left = right
+        at = next
+    }
+    // Ujung baris yang terpotong adalah awal baris berikutnya.
+    if at > row.from && at < text.len() && text.byte(at) != '\n' { std.text.prev_grapheme(text, at) } else { at }
+}
+
+/// Kata di sekitar `at`, untuk klik ganda.
+pub fn word_at(text: str, at: u64) -> Row {
+    let from = at
+    while from > 0 && !gap(text.byte(from - 1)) { from -= 1 }
+    let to = at
+    while to < text.len() && !gap(text.byte(to)) { to += 1 }
+    Row { from, to }
+}
+
+priv fn gap(b: u8) -> bool { b == ' ' || b == '\n' }

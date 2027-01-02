@@ -57,7 +57,8 @@ The code is in `src/`, grouped by job. Blood looks through every folder of the p
 | `atlas`, `preview` | The code map; the web preview |
 | `src/window/` | What you see |
 | `window`, `view`, `look` | State and actions; layout; colors and shared parts |
-| `atlas_view`, `draft`, `emoji`, `frame` | The map; the message box; emoji; the window frame |
+| `atlas_view`, `draft`, `caret`, `emoji` | The map; the message box and its caret; emoji |
+| `frame`, `scale` | The window frame and icon; the Windows display scale |
 | `screen`, `lang` | The terminal view; English and Indonesian text |
 | `native/` | Small C parts: window frame and emoji drawing |
 

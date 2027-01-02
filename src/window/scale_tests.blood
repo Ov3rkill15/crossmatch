@@ -1,0 +1,9 @@
+namespace crossmatch
+
+test "skala Windows dibaca dan dibatasi ukuran layar" {
+    let out = "\r\nHKEY_CURRENT_USER\\Control Panel\\Desktop\\WindowMetrics\r\n    AppliedDPI    REG_DWORD    0x78\r\n\r\n"
+    assert parse_dpi(out) == 120 && parse_dpi("ERROR") == 0 && parse_dpi("0xzz") == 0
+    assert extra_scale(120, 1920, 1080) == 1250 && extra_scale(96, 1920, 1080) == 1000 && extra_scale(0, 1920, 1080) == 1000
+    assert extra_scale(144, 1920, 1080) == 1275 && extra_scale(144, 2560, 1440) == 1500
+    assert extra_scale(192, 3840, 2160) == 1000 && extra_scale(240, 3840, 2160) == 1250 && extra_scale(120, 1280, 720) == 1000
+}

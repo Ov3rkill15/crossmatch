@@ -1,0 +1,39 @@
+/// Ukuran tampilan Windows. WSLg membuka aplikasi Linux pada skala bulat saja, jadi di layar 125%
+/// tulisannya lebih kecil dan lebih tipis dari aplikasi lain jika tidak disesuaikan.
+namespace crossmatch
+
+priv const REG: str = "/mnt/c/Windows/System32/reg.exe"
+
+/// Skala yang perlu ditambahkan, dalam perseribu. 1000 jika bukan di WSL atau tidak diketahui.
+/// `w` dan `h` adalah ukuran layar; jendelanya tidak boleh menjadi lebih besar dari itu.
+pub fn windows_scale(w: u64, h: u64) -> u64 needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    if !(std.sys.Fs.exists(REG) ?? false) { return 1000 }
+    let cmd = std.sys.argv_command([REG, "query", "HKCU\\Control Panel\\Desktop\\WindowMetrics", "/v", "AppliedDPI"])
+    let run = run_agent(cmd, 2_000_000_000, { => false }) catch { std.sys.IoError { .. } => return 1000 }
+    extra_scale(parse_dpi(run.stdout), w, h)
+}
+
+/// Nilai AppliedDPI di keluaran reg.exe, atau 0.
+pub fn parse_dpi(out: str) -> u64 {
+    for word in out.split_whitespace() {
+        if !word.starts_with("0x") { continue }
+        let n: u64 = 0
+        for i in 2..word.len() {
+            let b = std.text.lower(word).byte(i)
+            let digit = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else { return 0 }
+            n = n * 16 + digit.to_u64()
+            if n > 10_000 { return 0 }
+        }
+        return n
+    }
+    0
+}
+
+/// Bagian skala yang tidak dikerjakan WSLg: ia sendiri sudah memperbesar 2 kali di layar 200%.
+pub fn extra_scale(dpi: u64, w: u64, h: u64) -> u64 {
+    if dpi <= 96 { return 1000 }
+    let want = dpi * 1000 / 96 / (dpi / 96)
+    // Ruang untuk bilah tugas Windows.
+    let room = std.num.min(w * 1000 / 1280, if h > 60 { (h - 60) * 1000 / 800 } else { 1000 })
+    std.num.max(1000, std.num.min(std.num.min(want, room), 1600))
+}

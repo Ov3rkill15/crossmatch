@@ -1,0 +1,26 @@
+namespace crossmatch
+
+priv fn ten(s: str) -> f32 { std.text.char_count(s).to_f32() * 10.0 }
+
+priv fn shown_rows(text: str, width: f32) -> Vec<str> { [ text[r.from..r.to].clone() for r in rows_of(text, width, { s => ten(s) }) ] }
+
+test "baris dipotong di spasi, dan kata panjang dipotong di tengah" {
+    assert shown_rows("", 50.0) == [""]
+    assert shown_rows("aku mau\n\nitu", 200.0) == ["aku mau", "", "itu"]
+    assert shown_rows("satu dua tiga", 80.0) == ["satu dua ", "tiga"]
+    assert shown_rows("abcdefgh ij", 30.0) == ["abc", "def", "gh ", "ij"]
+    assert shown_rows("é😀é😀", 20.0) == ["é😀", "é😀"]
+    assert shown_rows("a\n", 50.0) == ["a", ""]
+}
+
+test "kursor, klik, dan baris yang tampil" {
+    let text = "satu dua tiga\nx"
+    let rows = rows_of(text, 80.0, { s => ten(s) })
+    assert row_at(rows, 0) == 0 && row_at(rows, 9) == 1 && row_at(rows, 13) == 1 && row_at(rows, 14) == 2 && row_at(rows, 15) == 2
+    assert offset_at(text, rows[0], 0.0, { s => ten(s) }) == 0 && offset_at(text, rows[0], 24.0, { s => ten(s) }) == 2
+    // Klik di kanan baris yang terpotong tetap di baris itu.
+    assert offset_at(text, rows[0], 500.0, { s => ten(s) }) == 8 && offset_at(text, rows[1], 500.0, { s => ten(s) }) == 13
+    assert word_at(text, 6) == (Row { from: 5, to: 8 }) && word_at(text, 15) == (Row { from: 14, to: 15 })
+    let many = rows_of("1\n2\n3\n4\n5\n6\n7\n8\n9\n10", 80.0, { s => ten(s) })
+    assert first_row(rows, 3) == 0 && first_row(many, 0) == 0 && first_row(many, 20) == 3 && first_row(many, 8) == 1
+}

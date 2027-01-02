@@ -11,8 +11,6 @@ pub enum Edit {
     Right { extend: bool },
     Home { extend: bool },
     End { extend: bool },
-    Up { extend: bool },
-    Down { extend: bool },
     All,
     Undo,
     Redo,
@@ -52,26 +50,14 @@ pub fn edit_draft(mut d: Draft, move edit: Edit) {
         .Right { extend } => go(mut d, if !extend && !sel.is_empty() { sel.end() } else if at < text.len() { std.text.next_grapheme(text, at) } else { at }, extend),
         .Home { extend } => go(mut d, line_start(text, at), extend),
         .End { extend } => go(mut d, line_end(text, at), extend),
-        .Up { extend } => {
-            let start = line_start(text, at)
-            let to = if start == 0 { 0 } else {
-                let above = line_start(text, start - 1)
-                std.text.floor_char_boundary(text, std.num.min(above + (at - start), start - 1))
-            }
-            go(mut d, to, extend)
-        }
-        .Down { extend } => {
-            let end = line_end(text, at)
-            let to = if end == text.len() { end } else {
-                std.text.floor_char_boundary(text, std.num.min(end + 1 + (at - line_start(text, at)), line_end(text, end + 1)))
-            }
-            go(mut d, to, extend)
-        }
         .All => { d.sel = ui.doc.Selection { anchor: 0, caret: text.len() } }
         .Undo => apply(mut d, .Undo),
         .Redo => apply(mut d, .Redo),
     }
 }
+
+/// Memindahkan kursor ke `to`; `extend` mempertahankan awal seleksi.
+pub fn place_draft(mut d: Draft, to: u64, extend: bool) { go(mut d, std.num.min(to, draft_text(d).len()), extend) }
 
 priv fn replace(mut d: Draft, selection: ui.doc.Selection, text: str) {
     apply(mut d, .Replace { selection, text: text.clone() })

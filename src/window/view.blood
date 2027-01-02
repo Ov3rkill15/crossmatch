@@ -554,17 +554,24 @@ priv fn draw_composer(s: Pane, mut v: ui.View<Act>) {
     let text = draft_text(s.draft)
     let outer = v.style(ui.Style { pad: ui.Insets { left: 14.0, right: 14.0, bottom: 14.0 } })
     let box = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x431a27, 1.0)), border_w: 1.0, border: .Some(ui.Color.from_rgb(0xffffff, 0.16)), radius: 13.0, pad: ui.Insets { left: 12.0, right: 10.0, top: 8.0, bottom: 8.0 } })
-    let field = v.style(ui.Style { font: ui.Font.sized(15.0, f.regular), color: .Some(if text.is_empty() { FAINT } else { INK }), caret_ink: .Some(INK), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()) })
+    let field = v.style(ui.Style { font: ui.Font.sized(FIELD_SIZE, f.regular), color: .Some(if text.is_empty() { FAINT } else { ui.Color.clear() }), pad: ui.Insets.xy(FIELD_X, FIELD_Y), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()) })
     let menu = menu_of(s)
     if menu != .Closed && s.query is .None { draw_menu(s, menu, mut v) }
     v.col("composer", ui.Box { style: outer }) { mut v =>
         v.col("box", ui.Box { style: box, gap: 6.0 }) { mut v =>
             if s.casting is .Some(c) { say(f, mut v, "casting", "${t("Persona ${agent_label(agent_name(c.agent))} di", "${agent_label(agent_name(c.agent))} persona in")} ${if c.repo == s.board.repo && s.board.plain { t("chat biasa", "plain chats") } else { repo_name(c.repo) }}", 13.0, f.semi, INK) }
             // Tinggi mengikuti isi sampai tujuh baris.
-            let rows = std.num.min(7, std.num.max(2, text.lines().len() + text.len() / 90 + 1))
-            v.stack("field", ui.Box { h: .Fixed { pt: 8.0 + 21.0 * rows.to_f32() } }) { mut v =>
-                v.platform_field_with_hint("input", if s.casting is .Some(_) { "Persona" } else { tr(f, "Pesan", "Message") }, if s.casting is .Some(_) { tr(f, "Tulis atau tempel peran untuk agent ini. Kosongkan untuk menghapusnya", "Write or paste a role for this agent. Leave it empty to delete it") } else { tr(f, "Tulis tujuanmu. Ketik @ untuk memilih agent, / untuk contoh perintah", "Write your goal. Type @ to pick an agent, / for example commands") }, text, draft_selection(s.draft), s.draft.doc.rev(), true, ui.FieldSpec { w: .Fill, h: .Fill, font: .Some(ui.Font.sized(15.0, f.regular)), style: field, follow_caret: true })
-                v.on_input { move e => typed(move e) }
+            let width = v.width() - 20.0 - 236.0 - 20.0 - dock_width(s) - 28.0 - 24.0 - 2.0 * FIELD_X
+            let font = ui.Font.sized(FIELD_SIZE, f.regular)
+            let lay = lay_out(mut v, s.draft, width, font)
+            let rows = lay.rows
+            let above = lay.above
+            let below = lay.below
+            let selecting = s.selecting
+            v.stack("field", ui.Box { h: .Fixed { pt: 2.0 * FIELD_Y + ROW_H * std.num.min(MAX_ROWS, std.num.max(2, rows.len())).to_f32() } }) { mut v =>
+                draw_rows(s, mut v, text, rows, lay.x)
+                v.platform_field_with_hint("input", if s.casting is .Some(_) { "Persona" } else { tr(f, "Pesan", "Message") }, if s.casting is .Some(_) { tr(f, "Tulis atau tempel peran untuk agent ini. Kosongkan untuk menghapusnya", "Write or paste a role for this agent. Leave it empty to delete it") } else { tr(f, "Tulis tujuanmu. Ketik @ untuk memilih agent, / untuk contoh perintah", "Write your goal. Type @ to pick an agent, / for example commands") }, text, draft_selection(s.draft), s.draft.doc.rev(), true, ui.FieldSpec { w: .Fill, h: .Fill, font: .Some(font), style: field })
+                v.on_input { move e => typed(move e, above, below, selecting) }
             }
             if s.casting is .Some(_) {
                 v.row("cast", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
@@ -598,11 +605,66 @@ priv fn draw_composer(s: Pane, mut v: ui.View<Act>) {
     }
 }
 
-/// Tombol papan ketik di kotak pesan. Di Linux, Ctrl dibaca sebagai `cmd`.
-priv fn typed(move e: ui.InputEvent) -> ui.Reply<Act> {
+/// Susunan kotak pesan: barisnya, letak kursor di barisnya, dan posisi kursor satu baris di atas dan
+/// di bawahnya.
+priv struct Layout { rows: Vec<Row>, x: f32, above: u64, below: u64 }
+
+priv fn lay_out(mut v: ui.View<Act>, d: Draft, width: f32, font: ui.Font) -> Layout {
+    let text = draft_text(d)
+    let at = draft_selection(d).caret
+    let rows = rows_of(text, width, { s => v.measure_text(s, font) })
+    let here = row_at(rows, at)
+    let x = v.measure_text(text[rows[here].from..at].clone(), font)
+    let above = if here > 0 { offset_at(text, rows[here - 1], x, { s => v.measure_text(s, font) }) } else { 0 }
+    let below = if here + 1 < rows.len() { offset_at(text, rows[here + 1], x, { s => v.measure_text(s, font) }) } else { text.len() }
+    Layout { rows, x, above, below }
+}
+
+/// Tulisan, seleksi, dan kursor di kotak pesan. `x` adalah letak kursor di barisnya.
+priv fn draw_rows(s: Pane, mut v: ui.View<Act>, text: str, rows: Vec<Row>, x: f32) {
+    let f = s.faces
+    let font = ui.Font.sized(FIELD_SIZE, f.regular)
+    let sel = draft_selection(s.draft)
+    let here = row_at(rows, sel.caret)
+    let first = first_row(rows, sel.caret)
+    let pad = v.style(ui.Style { pad: ui.Insets.xy(FIELD_X, FIELD_Y) })
+    let mark = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x5884ff, 0.45)), radius: 2.0 })
+    let caret = v.style(ui.Style { bg: .Some(INK) })
+    v.col("rows", ui.Box { w: .Fill, style: pad }) { mut v =>
+        for i in first..std.num.min(rows.len(), first + MAX_ROWS) {
+            let row = rows[i]
+            v.stack("row${i - first}", ui.Box { w: .Fill, h: .Fixed { pt: ROW_H } }) { mut v =>
+                let from = std.num.max(sel.start(), row.from)
+                let to = std.num.min(sel.end(), row.to)
+                if !sel.is_empty() && from <= to && sel.end() > row.from {
+                    let left = v.measure_text(text[row.from..from].clone(), font)
+                    // Baris kosong dan ujung baris yang ikut terpilih tetap terlihat.
+                    let right = v.measure_text(text[row.from..to].clone(), font) + if sel.end() > row.to { 4.0 } else { 0.0 }
+                    draw_bar(mut v, "mark", left, std.num.max<f32>(right - left, 0.0), mark)
+                }
+                v.row("line", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v => say(f, mut v, "text", text[row.from..row.to].trim_end().clone(), FIELD_SIZE, f.regular, INK) }
+                if i == here && s.typing { draw_bar(mut v, "caret", x, 1.5, caret) }
+            }
+        }
+    }
+}
+
+priv fn draw_bar(mut v: ui.View<Act>, key: str, x: f32, w: f32, style: ui.StyleId) {
+    v.row(key, ui.Box { h: .Fill }) { mut v =>
+        v.spacer("before", .Fixed { pt: x }, .Fixed { pt: 1.0 })
+        v.rect("bar", ui.Box { w: .Fixed { pt: w }, h: .Fill, style })
+    }
+}
+
+/// Tombol dan tetikus di kotak pesan. Di Linux, Ctrl dibaca sebagai `cmd`. `above` dan `below` adalah
+/// posisi kursor satu baris di atas dan di bawahnya.
+priv fn typed(move e: ui.InputEvent, above: u64, below: u64, selecting: bool) -> ui.Reply<Act> {
     let extend = e.mods.shift
+    let x = e.x - FIELD_X
+    let y = e.y - FIELD_Y
+    let w = e.rect.w - 2.0 * FIELD_X
     match e.kind {
-        .Text { text } => .Send(.Type { edit: .Insert { text } }),
+        .Text { text } => .Send(.Type { edit: .Insert { text: text.clone() } }),
         .Key { key, .. } => if e.mods.cmd {
             match key {
                 .Char { ch: 'a' } => .Send(.Type { edit: .All }),
@@ -623,11 +685,16 @@ priv fn typed(move e: ui.InputEvent) -> ui.Reply<Act> {
                 .Right => .Send(.Type { edit: .Right { extend } }),
                 .Home => .Send(.Type { edit: .Home { extend } }),
                 .End => .Send(.Type { edit: .End { extend } }),
-                .Up => .Send(.Type { edit: .Up { extend } }),
-                .Down => .Send(.Type { edit: .Down { extend } }),
+                .Up => .Send(.Caret { at: above, extend }),
+                .Down => .Send(.Caret { at: below, extend }),
                 _ => .Pass,
             }
         },
+        .Down { button: .Left, clicks } => .Send(.Press { x, y, w, clicks, extend }),
+        .Move if selecting => .Send(.Press { x, y, w, clicks: 1, extend: true }),
+        .Up { .. } | .Cancel => if selecting { .Send(.Release) } else { .Pass },
+        .Focus => .Send(.Typing { on: true }),
+        .Blur => .Send(.Typing { on: false }),
         _ => .Pass,
     }
 }

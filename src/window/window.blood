@@ -46,6 +46,13 @@ pub enum Act {
     DropPage,
     /// Menulis persona agent di kotak pesan.
     EditPersona { agent: Agent },
+    /// Klik atau seretan di kotak pesan, dengan titik dan lebar tulisannya.
+    Press { x: f32, y: f32, w: f32, clicks: u32, extend: bool },
+    Release,
+    /// Memindahkan kursor ke satu posisi.
+    Caret { at: u64, extend: bool },
+    /// Kotak pesan menerima ketikan atau tidak lagi.
+    Typing { on: bool },
     Send { request: Request },
     Frame { act: FrameAct },
     /// Membuka atau menutup peta kode.
@@ -68,6 +75,8 @@ pub enum Todo {
     FocusNote,
     CopyText { text: str },
     Paste,
+    /// Memindahkan kursor kotak pesan ke titik yang diklik.
+    Place { x: f32, y: f32, w: f32, clicks: u32, extend: bool },
     Frame { act: FrameAct },
 }
 
@@ -92,6 +101,9 @@ pub struct Casting { repo: str, agent: Agent, kept: str }
 /// Keadaan jendela dan salinan `Board` terakhir.
 pub struct Pane {
     draft: Draft,
+    /// Kotak pesan sedang menerima ketikan, dan tombol tetikus masih ditekan di dalamnya.
+    typing: bool,
+    selecting: bool,
     /// Menu @ atau / ditutup dengan Escape sampai isinya berubah lagi.
     hushed: bool,
     query: Option<str>,
@@ -132,7 +144,7 @@ pub struct Pane {
 
 /// Jendela kosong untuk `repo`.
 pub fn new_pane(repo: str) -> Pane {
-    Pane { draft: new_draft(), hushed: false, query: .None, tab: .Changes, picking: .None, merged: true, editing: .None, checking: .None, peeking: false, readying: .None, casting: .None, paging: .None, picture: .None, attached: .None, sharing: false, share_problem: "", older: false, map: MapView {}, board: empty_board(repo), framed: false, maximized: false, faces: Faces {}, art: Map.new(), now: 0, zone: 0, step: 0 }
+    Pane { draft: new_draft(), typing: false, selecting: false, hushed: false, query: .None, tab: .Changes, picking: .None, merged: true, editing: .None, checking: .None, peeking: false, readying: .None, casting: .None, paging: .None, picture: .None, attached: .None, sharing: false, share_problem: "", older: false, map: MapView {}, board: empty_board(repo), framed: false, maximized: false, faces: Faces {}, art: Map.new(), now: 0, zone: 0, step: 0 }
 }
 
 /// Menu di atas kotak pesan.
@@ -256,6 +268,23 @@ pub fn react(mut s: Pane, move act: Act) -> Vec<Todo> {
             s.hushed = false
             edit_draft(mut s.draft, .Insert { text })
             [.Focus]
+        }
+        .Press { x, y, w, clicks, extend } => {
+            s.selecting = true
+            [.Place { x, y, w, clicks, extend }]
+        }
+        .Release => {
+            s.selecting = false
+            []
+        }
+        .Caret { at, extend } => {
+            place_draft(mut s.draft, at, extend)
+            []
+        }
+        .Typing { on } => {
+            s.typing = on
+            if !on { s.selecting = false }
+            []
         }
         .Submit => submit(mut s),
         .Pick { index } => pick(mut s, index),
@@ -490,6 +519,7 @@ pub fn run_desk(data: str, repo: str) -> u8 needs { ui.WindowHost, Frame, Paint,
     let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
     let framed = Frame.prefer() == 0
     let zone = zone_now()
+    let scale = if framed { windows_scale(Frame.screen(0).to_u64(), Frame.screen(1).to_u64()) } else { 1000 }
     let desk = new_desk(repo)
     let english = load_english(data, locale_now())
     desk.english.store(english, .Release)
@@ -503,7 +533,7 @@ pub fn run_desk(data: str, repo: str) -> u8 needs { ui.WindowHost, Frame, Paint,
         let bell = fork { ring(desk) }
         let eye = fork { watch_page(desk, data) }
         let team = fork { std.tasks.for_n_unordered(MAX_PARALLEL, MAX_PARALLEL) { _ => work(desk) } }
-        code = show_pane(desk, signals, data, repo, framed, zone)
+        code = show_pane(desk, signals, data, repo, framed, zone, scale)
         // Pekerja menghentikan agent-nya, mencatat hasilnya, lalu juru tulis selesai.
         desk.closing.store(true, .Release)
         std.sync.Channel.close(desk.works)
@@ -537,7 +567,7 @@ priv fn window_spec(visible: bool) -> ui.app.WindowSpec {
     ui.app.WindowSpec { kind: .Standard { initial_size: ui.Size { w: 1280.0, h: 800.0 }, min: .Some(ui.Size { w: 960.0, h: 600.0 }), visible } }
 }
 
-priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: str, framed: bool, zone: i64) -> u8 needs { ui.WindowHost, Frame, Paint, std.sys.Signals, std.sys.Clock, std.sys.Fs } {
+priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: str, framed: bool, zone: i64, scale: u64) -> u8 needs { ui.WindowHost, Frame, Paint, std.sys.Signals, std.sys.Clock, std.sys.Fs } {
     let r = ui.app.Runner.open<ui.app.Main, Act>()
     defer r.close()
     let pane = new_pane(repo)
@@ -635,6 +665,7 @@ priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: s
         })
         if !opened && !r.is_open(ui.app.MAIN) { return if more { 2 } else { 0 } }
         if !opened && load_emoji(mut pane.art, pane.board, r.window_handle(ui.app.MAIN)) { r.invalidate_all() }
+        if !opened && scale != 1000 { let _ = r.with_window(ui.app.MAIN) { mut w => let _ = w.set_ui_scale(scale) } }
         if !opened && framed {
             pane.framed = Frame.strip() == 0
             r.invalidate_all()
@@ -664,10 +695,31 @@ priv fn show_pane(desk: Desk, signals: std.sys.SignalWatcher, data: str, repo: s
                     .Drag { direction } => { let _ = Frame.drag(direction) }
                     .Close => return 0,
                 },
+                .Place { x, y, w, clicks, extend } => {
+                    let text = draft_text(pane.draft)
+                    let face = pane.faces.regular
+                    let rows = rows_of(text, w, { s => host_width(handle, s, face) })
+                    let at = first_row(rows, draft_selection(pane.draft).caret) + (std.num.max<f32>(y, 0.0) / ROW_H).to_u64()
+                    let to = offset_at(text, rows[std.num.min(at, rows.len() - 1)], x, { s => host_width(handle, s, face) })
+                    let word = word_at(text, to)
+                    if clicks > 2 { edit_draft(mut pane.draft, .All) } else {
+                        place_draft(mut pane.draft, if clicks == 2 { word.from } else { to }, extend)
+                        if clicks == 2 { place_draft(mut pane.draft, word.to, true) }
+                    }
+                    r.invalidate_all()
+                }
                 .FocusQuery | .FocusNote => {}
             }
         }
     }
+}
+
+/// Lebar `text` seperti yang digambar di kotak pesan.
+priv fn host_width(handle: u64, text: str, face: u8) -> f32 needs { ui.WindowHost } {
+    if text.is_empty() { return 0.0 }
+    let bytes = std.bytes.of_str(text)
+    let all = bytes.view_of()
+    ui.WindowHost.measure_text(handle, all, FIELD_SIZE, face.to_u64(), all[0..0])
 }
 
 /// Selisih waktu setempat dari UTC dalam detik, atau 0 jika zona waktunya tidak diketahui.
@@ -694,6 +746,6 @@ priv fn plan(mut cmds: ui.Cmds<Act>, t: Todo, mut later: Vec<Todo>) {
         .Focus => cmds.focus(draft_id()),
         .FocusQuery => cmds.focus(query_id()),
         .FocusNote => cmds.focus(note_id()),
-        .Ask { .. } | .CopyText { .. } | .Paste | .Frame { .. } => later.push(t.clone()),
+        .Ask { .. } | .CopyText { .. } | .Paste | .Place { .. } | .Frame { .. } => later.push(t.clone()),
     }
 }

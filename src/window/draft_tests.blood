@@ -6,7 +6,7 @@ test "kotak pesan menyunting beberapa baris" {
     edit_draft(mut d, .Insert { text: "\ndué" })
     edit_draft(mut d, .Back)
     assert draft_text(d) == "satu\ndu"
-    edit_draft(mut d, .Up { extend: false })
+    place_draft(mut d, 2, false)
     assert draft_selection(d).caret == 2
     edit_draft(mut d, .Insert { text: "X" })
     assert draft_text(d) == "saXtu\ndu"

@@ -7,6 +7,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <xcb/xcb.h>
+#include "ikon.h"
 
 static xcb_connection_t *conn;
 static xcb_window_t root, window;
@@ -75,12 +76,20 @@ int32_t crossmatch_frame_strip(void) {
     if (!conn) return -1;
     window = find(root, 0);
     if (!window) return -1;
+    xcb_change_property(conn, XCB_PROP_MODE_REPLACE, window, atom("_NET_WM_ICON"), XCB_ATOM_CARDINAL, 32, sizeof ikon / sizeof ikon[0], ikon);
     uint32_t hints[5] = { 2u, 0u, 0u, 0u, 0u };
     xcb_atom_t motif = atom("_MOTIF_WM_HINTS");
     xcb_void_cookie_t set = xcb_change_property_checked(conn, XCB_PROP_MODE_REPLACE, window, motif, motif, 32, 5, hints);
     xcb_generic_error_t *failed = xcb_request_check(conn, set);
     free(failed);
     return failed ? -1 : 0;
+}
+
+// Lebar (0) atau tinggi (1) layar dalam piksel; 0 jika tidak diketahui.
+int32_t crossmatch_frame_screen(int32_t side) {
+    if (!conn) return 0;
+    const xcb_screen_t *s = xcb_setup_roots_iterator(xcb_get_setup(conn)).data;
+    return side ? s->height_in_pixels : s->width_in_pixels;
 }
 
 int32_t crossmatch_frame_minimize(void) { return window ? ask("WM_CHANGE_STATE", 3, 0, 0, 0, 0) : -1; }
